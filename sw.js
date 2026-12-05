@@ -1,4 +1,4 @@
-const CACHE = "energy-bd-copilot-v5.0-final-offline";
+const CACHE = "energy-bd-copilot-v5.0.1-offline";
 const ASSETS = [
   "./", "./index.html", "./manifest.webmanifest", "./MODEL_VERSION.json",
   "./styles.css", "./components.css", "./mobile-fixes.css", "./v051.css", "./v052.css",

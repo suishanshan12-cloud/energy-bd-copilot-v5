@@ -124,7 +124,9 @@
     if (hasPv) scaleParts.push(`光伏 ${fmt(pv.capacityMWp, 2)} MWp`);
     if (hasBess) scaleParts.push(`储能 ${fmt(i.bessPowerMW, 2)}MW/${fmt(i.bessEnergyMWh, 2)}MWh`);
 
-    const totalInv = fin?.available
+    const hasHardBlock = Boolean(s?.validation?.blockingErrors?.length);
+    const hasFinConflict = Boolean(s?.validation?.financingErrors?.length);
+    const totalInv = hasHardBlock ? null : (fin?.available
       ? finBundle.input.capexYuan
       : hasPv && hasBess
         ? s.combo_result?.investmentYuan
@@ -132,19 +134,20 @@
           ? pv.investmentYuan
           : bessStrict?.readiness?.finance
             ? s.v11_strict_input?.capex_total_yuan
-            : null;
-    const y1Rev = fin?.rows?.[0]?.revenueExVATYuan
-      ?? (hasPv ? pv.year1GrossValue : bessStrict?.metrics?.year1_gross_arbitrage_yuan ?? null);
-    const irrPre = fin?.preTax?.irr ?? (bessStrict?.readiness?.finance ? bessStrict.metrics.project_pre_tax_irr : null);
-    const irrEq = fin?.equityAfterTax?.irr ?? fin?.equityPreTax?.irr ?? bessStrict?.metrics?.equity_pre_tax_irr ?? null;
-    const npvPre = fin?.preTax?.npv ?? (bessStrict?.readiness?.finance ? bessStrict.metrics.project_npv_yuan : null);
-    const payback = fin?.preTax?.staticPayback
-      ?? (bessStrict?.readiness?.finance ? bessStrict.metrics.project_static_payback_years : hasPv ? pv.staticPayback : null);
+            : null);
+    const y1Rev = hasHardBlock ? null : (fin?.rows?.[0]?.revenueExVATYuan
+      ?? (hasPv ? pv.year1GrossValue : bessStrict?.metrics?.year1_gross_arbitrage_yuan ?? null));
+    const irrPre = hasHardBlock ? null : (fin?.preTax?.irr ?? (bessStrict?.readiness?.finance ? bessStrict.metrics.project_pre_tax_irr : null));
+    const irrEq = (hasHardBlock || hasFinConflict) ? null : (fin?.equityAfterTax?.irr ?? fin?.equityPreTax?.irr ?? bessStrict?.metrics?.equity_pre_tax_irr ?? null);
+    const npvPre = hasHardBlock ? null : (fin?.preTax?.npv ?? (bessStrict?.readiness?.finance ? bessStrict.metrics.project_npv_yuan : null));
+    const payback = hasHardBlock ? null : (fin?.preTax?.staticPayback
+      ?? (bessStrict?.readiness?.finance ? bessStrict.metrics.project_static_payback_years : hasPv ? pv.staticPayback : null));
 
     const baseName = customName || rawForm.projectName || `${rawForm.region || "未命名"}${domain}方案`;
     const now = new Date();
     const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
 
+    const finiteOrNull = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v))) ? Number(v) : null;
     return {
       id: `sch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: baseName,
@@ -152,12 +155,12 @@
       region: rawForm.region || i.region || "—",
       domain,
       scale: scaleParts.join(" + ") || "待定规模",
-      investmentYuan: Number.isFinite(Number(totalInv)) ? Number(totalInv) : null,
-      y1RevYuan: Number.isFinite(Number(y1Rev)) ? Number(y1Rev) : null,
-      irrPreTax: Number.isFinite(Number(irrPre)) ? Number(irrPre) : null,
-      irrEquity: Number.isFinite(Number(irrEq)) ? Number(irrEq) : null,
-      npvPreTax: Number.isFinite(Number(npvPre)) ? Number(npvPre) : null,
-      staticPayback: Number.isFinite(Number(payback)) ? Number(payback) : null,
+      investmentYuan: finiteOrNull(totalInv),
+      y1RevYuan: finiteOrNull(y1Rev),
+      irrPreTax: finiteOrNull(irrPre),
+      irrEquity: finiteOrNull(irrEq),
+      npvPreTax: finiteOrNull(npvPre),
+      staticPayback: finiteOrNull(payback),
       financeYears: finBundle?.periodAudit?.financeYears || finBundle?.input?.years || null,
       formValues: rawForm,
       selected: true

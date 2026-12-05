@@ -9,9 +9,12 @@
   const ratio = x => num(x) !== null && num(x) >= 0 && num(x) <= 1;
   const nonnegative = x => num(x) !== null && num(x) >= 0;
   const close = (a,b) => Math.abs(a-b) <= Math.max(.01,Math.abs(a)*1e-9);
+  const zeroEps = (scale = 1) => Math.max(1e-7, Math.min(1e-4, Math.abs(scale) * 1e-12));
   function npv(cashflows, rate) {
     if (num(rate) === null || rate <= -1 || !cashflows.every(Number.isFinite)) return null;
-    return cashflows.reduce((v,c,i) => v+c/(1+rate)**i,0);
+    const sum = cashflows.reduce((v,c,i) => v+c/(1+rate)**i,0);
+    const scale = Math.max(1, ...cashflows.map(c => Math.abs(c)));
+    return Math.abs(sum) <= zeroEps(scale) ? 0 : sum;
   }
   function irr(cashflows) {
     if (!cashflows.every(Number.isFinite) || !cashflows.some(x=>x>0) || !cashflows.some(x=>x<0)) return null;
@@ -25,15 +28,63 @@
     for(let i=0;i<180;i++){const mid=(lo+hi)/2;if(Math.sign(npv(cashflows,mid))===sign0)lo=mid;else hi=mid;}
     return (lo+hi)/2;
   }
+  function paybackDetail(cashflows,rate=0){
+    if(num(rate)===null)return {years:null,reason:'MISSING_DISCOUNT_RATE',reversedAfterCrossing:false,reversalYears:[],terminalLumpSum:false,exactAtPeriodEnd:false,terminalCumulative:null,basis:'OPERATING_YEAR_END_LINEAR_INTERPOLATION_FIRST_CROSSING'};
+    if(rate<=-1||!cashflows.every(Number.isFinite))return {years:null,reason:'INVALID_DISCOUNT_RATE',reversedAfterCrossing:false,reversalYears:[],terminalLumpSum:false,exactAtPeriodEnd:false,terminalCumulative:null,basis:'OPERATING_YEAR_END_LINEAR_INTERPOLATION_FIRST_CROSSING'};
+    const pv=cashflows.map((c,t)=>c/(1+rate)**t);
+    const scale=Math.max(1,...pv.map(v=>Math.abs(v)));
+    const eps=zeroEps(scale);
+    let total=pv[0];
+    let firstCrossing=total>=-eps?0:null;
+    let exactAtPeriodEnd=false;
+    let reversedAfterCrossing=false;
+    const reversalYears=[];
+    for(let t=1;t<pv.length;t++){
+      const next=pv[t];
+      const updated=total+next;
+      if(firstCrossing===null&&total<-eps){
+        if(Math.abs(updated)<=eps){firstCrossing=t;exactAtPeriodEnd=true;}
+        else if(updated>eps&&next>0){firstCrossing=t-1-total/next;}
+      }else if(firstCrossing!==null&&updated<-eps){
+        reversedAfterCrossing=true;
+        reversalYears.push(t);
+      }
+      total=updated;
+    }
+    const terminalLumpSum=firstCrossing!==null&&pv.length>2&&pv.slice(1,-1).every(v=>Math.abs(v)<=eps)&&pv[pv.length-1]>eps;
+    const terminalCumulative=Math.abs(total)<=eps?0:total;
+    return {
+      years:firstCrossing,
+      reason:firstCrossing!==null?'RECOVERED':'UNRECOVERED',
+      exactAtPeriodEnd,
+      reversedAfterCrossing,
+      reversalYears,
+      terminalLumpSum,
+      terminalCumulative,
+      basis:'OPERATING_YEAR_END_LINEAR_INTERPOLATION_FIRST_CROSSING'
+    };
+  }
   function payback(cashflows,rate=0){
-    if (num(rate)===null || rate<=-1 || !cashflows.every(Number.isFinite)) return null;
-    let total=cashflows[0];
-    if(total>=0)return 0;
-    for(let t=1;t<cashflows.length;t++){const next=cashflows[t]/(1+rate)**t;if(total<0 && total+next>=0)return t-1-total/next;total+=next;}
-    return null;
+    return paybackDetail(cashflows,rate).years;
   }
   function metrics(cf,rate){
-    return {irr:irr(cf),npv:npv(cf,num(rate)),staticPayback:payback(cf),dynamicPayback:num(rate)===null?null:payback(cf,num(rate)),cashflows:cf};
+    const r=num(rate);
+    const rateValid=r!==null&&ratio(r);
+    const staticDetail=paybackDetail(cf,0);
+    const dynamicDetail=r===null
+      ? {years:null,reason:'MISSING_DISCOUNT_RATE',reversedAfterCrossing:false,reversalYears:[],terminalLumpSum:false,exactAtPeriodEnd:false,terminalCumulative:null,basis:'OPERATING_YEAR_END_LINEAR_INTERPOLATION_FIRST_CROSSING'}
+      : !rateValid
+        ? {years:null,reason:'INVALID_DISCOUNT_RATE',reversedAfterCrossing:false,reversalYears:[],terminalLumpSum:false,exactAtPeriodEnd:false,terminalCumulative:null,basis:'OPERATING_YEAR_END_LINEAR_INTERPOLATION_FIRST_CROSSING'}
+        : paybackDetail(cf,r);
+    return {
+      irr:irr(cf),
+      npv:rateValid?npv(cf,r):null,
+      staticPayback:staticDetail.years,
+      dynamicPayback:dynamicDetail.years,
+      staticPaybackDetail:staticDetail,
+      dynamicPaybackDetail:dynamicDetail,
+      cashflows:cf
+    };
   }
   function debtSchedule(loan,years){
     const errors=[],rows=[];
@@ -134,5 +185,5 @@
     if(!result.preTax?.irr)warnings.push('内部收益率无有效唯一解或为0时，不强行制造收益率。');
     return result;
   }
-  return {VERSION,num,npv,irr,payback,metrics,debtSchedule,calculate};
+  return {VERSION,num,npv,irr,payback,paybackDetail,metrics,debtSchedule,calculate};
 });

@@ -132,6 +132,18 @@
   const formatMoney = (number) => number === null || !Number.isFinite(number) ? "—" : number >= 1e8 ? `¥${formatNumber(number / 1e8, 2)}亿` : number >= 1e4 ? `¥${formatNumber(number / 1e4, 1)}万` : `¥${formatNumber(number, 0)}`;
   const formatPercent = (number) => number === null || !Number.isFinite(number) ? "—" : `${formatNumber(number * 100, 1)}%`;
   const formatYears = (number) => number === null || !Number.isFinite(number) ? "寿命期内未回收" : `${formatNumber(number, 1)}年`;
+  // Legacy (frozen-model) cards: a null payback caused by BLOCKED economics (e.g. missing 所得税率)
+  // must never be displayed as "寿命期内未回收"; only a computed-but-never-recovered result may say so.
+  const formatPaybackFor = (number, result) => {
+    if (number !== null && number !== undefined && Number.isFinite(number)) return `${formatNumber(number, 1)}年`;
+    if (result && result.economicsReady === false) {
+      const missing = Array.isArray(result.completeness?.missing) ? result.completeness.missing : [];
+      if (missing.length && missing.every((m) => /税/.test(String(m)))) return "暂不可计算／待补税务参数";
+      if (missing.length) return `暂不可计算／待补参数（${missing.slice(0, 3).join("、")}${missing.length > 3 ? "等" : ""}）`;
+      return "暂不可计算／待补或待核参数";
+    }
+    return formatYears(number);
+  };
   const statusClass = (status) => (status || "BLOCKED").toLowerCase();
   const statusText = (status) => ({ PASS: "审计通过", REVIEW: "需要复核", BLOCKED: "已阻断", FAIL: "审计未通过", FAILED: "审计未通过" }[status] || "待输入");
   const confidenceText = (status) => ({ VERIFIED: "已验证", ESTIMATED: "模型估算", UNAVAILABLE: "数据不足·暂无法计算" }[status] || "数据不足·暂无法计算");
@@ -401,12 +413,133 @@
     return { projectState, strictInput, strict, diagnosticInput, diagnostic, optimization, hubeiBenchmark };
   }
 
+  let adoptedProvinceRef = null;
+
+  function validateProjectInputs(raw = {}, effective = {}, canonical = null) {
+    const pvErrors = [];
+    const bessErrors = [];
+    const generalErrors = [];
+    const financingErrors = [];
+    const numVal = (v) => (v === "" || v === null || v === undefined || typeof v === "boolean" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+    const selfUseRaw = form?.elements?.pvSelfUseRatio?.value;
+    const selfUsePct = selfUseRaw !== undefined && selfUseRaw !== "" ? numVal(selfUseRaw) : (numVal(effective.pvSelfUseRatio) !== null ? numVal(effective.pvSelfUseRatio) * 100 : null);
+    if (selfUsePct !== null && (selfUsePct < 0 || selfUsePct > 100)) {
+      pvErrors.push(`自发自用比例（${selfUsePct}%）越界，必须在 0%–100% 之间`);
+    }
+
+    const hoursVal = numVal(form?.elements?.pvEquivalentHours?.value ?? effective.pvEquivalentHours);
+    if (hoursVal !== null && (hoursVal <= 0 || hoursVal > 3000)) {
+      pvErrors.push(`年等效利用小时（${hoursVal} h/年）越界，必须在 0–3,000 小时/年以内`);
+    }
+
+    const pvDegRaw = form?.elements?.pvDegradation?.value;
+    const pvDegPct = pvDegRaw !== undefined && pvDegRaw !== "" ? numVal(pvDegRaw) : (numVal(effective.pvDegradation) !== null ? numVal(effective.pvDegradation) * 100 : null);
+    if (pvDegPct !== null && (pvDegPct < 0 || pvDegPct > 20)) {
+      pvErrors.push(`光伏年衰减率（${pvDegPct}%）越界，必须在 0%–20% 之间`);
+    }
+
+    const pvLife = numVal(form?.elements?.pvLifeYears?.value ?? effective.pvLifeYears);
+    if (pvLife !== null && (pvLife < 1 || pvLife > 40 || !Number.isInteger(pvLife))) {
+      pvErrors.push(`光伏运营年限（${pvLife}年）越界，必须为 1–40 年整数`);
+    }
+
+    [
+      ["pvCapacityOverrideMWp", "光伏装机容量(MWp)", pvErrors, true],
+      ["roofAreaM2", "可利用屋顶面积(㎡)", pvErrors, true],
+      ["pvCapexYuanPerW", "光伏单位投资(元/W)", pvErrors, true],
+      ["pvOpexYuanPerWYear", "光伏年运维(元/W·年)", pvErrors, false],
+      ["retailTariff", "企业购电价(元/kWh)", pvErrors, false],
+      ["exportTariff", "余电上网电价(元/kWh)", pvErrors, false],
+      ["bessPowerMW", "储能额定功率(MW)", bessErrors, true],
+      ["bessEnergyMWh", "储能额定容量(MWh)", bessErrors, true],
+      ["bessCapexYuanPerWh", "储能单位投资(元/Wh)", bessErrors, true],
+      ["valleyTariff", "谷电价(元/kWh)", bessErrors, false],
+      ["flatTariff", "平电价(元/kWh)", bessErrors, false],
+      ["peakTariff", "峰电价(元/kWh)", bessErrors, false],
+      ["sharpTariff", "尖峰电价(元/kWh)", bessErrors, false],
+      ["bessOpexYuanWhYear", "储能年运维(元/Wh·年)", bessErrors, false],
+      ["bessOpexFixedYuanYear", "储能固定年运维(元/年)", bessErrors, false],
+      ["annualLoadKWh", "企业年用电量(kWh)", generalErrors, true],
+      ["otherAnnualOpexWanYuan", "其他年度运营费用(万元/年)", generalErrors, false],
+      ["replacementCostWanYuan", "设备更新投资(万元)", generalErrors, false],
+      ["terminalRecoveryWanYuan", "期末现金回收(万元)", generalErrors, false]
+    ].forEach(([fieldName, label, bucket, strictPositive]) => {
+      const rawField = form?.elements?.[fieldName]?.value;
+      const v = rawField !== undefined && rawField !== "" ? numVal(rawField) : numVal(raw[fieldName]);
+      if (v === null) return;
+      if (strictPositive ? v <= 0 : v < 0) {
+        bucket.push(`${label}（${v}）非法，必须${strictPositive ? "大于 0" : "为非负数"}`);
+      }
+    });
+
+    [
+      ["bessDod", "储能放电深度(DOD)", bessErrors, true],
+      ["bessRoundTripEfficiency", "储能往返效率", bessErrors, true],
+      ["bessChargeEfficiency", "储能充电效率", bessErrors, true],
+      ["bessDischargeEfficiency", "储能放电效率", bessErrors, true],
+      ["bessDegradation", "储能年衰减率", bessErrors, false],
+      ["bessFirstYearDegradation", "储能首年衰减率", bessErrors, false],
+      ["bessLaterYearDegradation", "储能后续年衰减率", bessErrors, false],
+      ["bessOpexRatio", "储能运维费率", bessErrors, false],
+      ["discountRate", "折现率", generalErrors, false],
+      ["incomeTaxRate", "企业所得税率", generalErrors, false],
+      ["debtShare", "贷款比例", financingErrors, false],
+      ["equityShare", "资本金比例", financingErrors, false],
+      ["debtInterestRate", "贷款利率", financingErrors, false]
+    ].forEach(([fieldName, label, bucket, strictPositive]) => {
+      const rawField = form?.elements?.[fieldName]?.value;
+      if (rawField === undefined || rawField === "") return;
+      const v = numVal(rawField);
+      if (v === null) return;
+      if ((strictPositive ? v <= 0 : v < 0) || v > 100) {
+        bucket.push(`${label}（${v}%）越界，必须在 ${strictPositive ? "0%（不含）–100%" : "0%–100%"} 之间`);
+      }
+    });
+
+    const bessLife = numVal(form?.elements?.bessLifeYears?.value ?? effective.bessLifeYears);
+    if (bessLife !== null && (bessLife < 1 || bessLife > 40 || !Number.isInteger(bessLife))) {
+      bessErrors.push(`储能运营年限（${bessLife}年）越界，必须为 1–40 年整数`);
+    }
+
+    // CAPEX total vs unit × capacity consistency check
+    const staticWan = numVal(form?.elements?.pvStaticInvestmentWanYuan?.value);
+    const pvCapMWp = numVal(form?.elements?.pvCapacityOverrideMWp?.value ?? effective.pvCapacityOverrideMWp);
+    const pvUnitW = numVal(form?.elements?.pvCapexYuanPerW?.value ?? effective.pvCapexYuanPerW);
+    if (staticWan !== null && staticWan > 0 && pvCapMWp !== null && pvCapMWp > 0 && pvUnitW !== null && pvUnitW > 0) {
+      const impliedWan = pvCapMWp * 100 * pvUnitW;
+      if (Math.abs(staticWan - impliedWan) / Math.max(staticWan, impliedWan) > 0.01) {
+        pvErrors.push(`光伏静态总投资（${staticWan}万元）与装机×单位投资（${impliedWan.toFixed(2)}万元）冲突，偏差超过1%，请核对统一口径`);
+      }
+    }
+
+    // Financing equityShare + debtShare consistency check
+    const eqPct = numVal(form?.elements?.equityShare?.value);
+    const dtPct = numVal(form?.elements?.debtShare?.value);
+    const v3EqPct = numVal(form?.elements?.financeV3Equity?.value);
+    if (eqPct !== null && dtPct !== null && Math.abs(eqPct + dtPct - 100) > 0.01) {
+      financingErrors.push(`融资比例冲突：资本金比例（${eqPct}%）与贷款比例（${dtPct}%）之和为 ${(eqPct + dtPct).toFixed(2)}%，不等于 100%`);
+    }
+    if (v3EqPct !== null && dtPct !== null && Math.abs(v3EqPct + dtPct - 100) > 0.01) {
+      const msg = `融资比例冲突：独立财务资本金比例（${v3EqPct}%）与主表单贷款比例（${dtPct}%）之和为 ${(v3EqPct + dtPct).toFixed(2)}%，不等于 100%`;
+      if (!financingErrors.includes(msg)) financingErrors.push(msg);
+    }
+
+    const blockingErrors = [...generalErrors, ...pvErrors, ...bessErrors];
+    const allErrors = [...blockingErrors, ...financingErrors];
+    return { pvErrors, bessErrors, generalErrors, financingErrors, blockingErrors, allErrors };
+  }
+  window.EnergyBDValidateInputs = validateProjectInputs;
+
   function clearFormFields() {
     [...form.elements].filter((element) => element.name && element.name !== "assumptionMode").forEach((element) => { if (element.type === "checkbox") element.checked = false; else element.value = ""; });
   }
 
   function setRawForm(data, options = {}) {
-    if (options.replace || Object.prototype.hasOwnProperty.call(data || {}, "pvEquivalentHours")) pvHoursManuallyEdited = false;
+    if (options.replace || Object.prototype.hasOwnProperty.call(data || {}, "pvEquivalentHours")) {
+      pvHoursManuallyEdited = false;
+      adoptedProvinceRef = null;
+    }
     if (options.replace) clearFormFields();
     Object.entries(data || {}).forEach(([key, val]) => {
       const element = form.elements[key];
@@ -427,16 +560,44 @@
     assumptionRun.scenarios = scenarios;
     const input = assumptionRun.input;
     activeEffectiveInput = input;
-    const { pv, bess, combo } = assumptionRun;
+    const validation = validateProjectInputs(rawInput, input, currentCanonicalRecord);
+    let { pv, bess, combo } = assumptionRun;
     const loadedCase = CaseLibrary.cases.find((item) => item.case_id === loadedCaseId) || null;
-    const v11 = calculateV11();
-    const pvCapOk = pv.generationKWh > 0 && Number(input.pvCapexYuanPerW) > 0 && Number(input.pvLifeYears) > 0 && input.pvDegradation !== "" && input.pvOpexYuanPerWYear !== "" && input.pvSelfUseRatio !== "" && (Number(input.pvSelfUseRatio) === 0 || input.retailTariff !== "") && (Number(input.pvSelfUseRatio) === 1 || input.exportTariff !== "");
-    const bessCapOk = Boolean(v11.strict?.readiness?.finance || bess.economicsReady);
+    let v11 = calculateV11();
+
+    // Hard-block affected domain outputs when out-of-range or conflicting parameters exist (without touching frozen cores!)
+    if (validation.pvErrors.length || validation.generalErrors.length) {
+      const errs = [...validation.generalErrors, ...validation.pvErrors];
+      const auditItems = errs.map((detail) => ({ status: "BLOCKED", label: "输入参数越界或冲突", detail }));
+      pv = { ...pv, status: "BLOCKED", economicsReady: false, irr: null, npv: null, staticPayback: null, dynamicPayback: null, year1NetCash: null, year1PreTaxOperatingCash: null, cashflows: [], audit: [...auditItems, ...(pv.audit || [])] };
+      combo = { ...combo, status: "BLOCKED", economicsReady: false, irr: null, npv: null, staticPayback: null, dynamicPayback: null, year1NetCash: null, cashflows: [], audit: [...auditItems, ...(combo.audit || [])] };
+    }
+    if (validation.bessErrors.length || validation.generalErrors.length) {
+      const errs = [...validation.generalErrors, ...validation.bessErrors];
+      const auditItems = errs.map((detail) => ({ status: "BLOCKED", label: "储能参数越界或冲突", detail }));
+      bess = { ...bess, status: "BLOCKED", economicsReady: false, irr: null, equityIRR: null, npv: null, staticPayback: null, dynamicPayback: null, cashflows: [], audit: [...auditItems, ...(bess.audit || [])] };
+      combo = { ...combo, status: "BLOCKED", economicsReady: false, irr: null, npv: null, staticPayback: null, dynamicPayback: null, year1NetCash: null, cashflows: [], audit: [...auditItems, ...(combo.audit || [])] };
+      if (v11?.strict) {
+        v11 = {
+          ...v11,
+          strict: {
+            ...v11.strict,
+            status: "BLOCKED",
+            readiness: { ...(v11.strict.readiness || {}), finance: false, equity: false, npv: false },
+            metrics: { ...(v11.strict.metrics || {}), project_pre_tax_irr: null, equity_pre_tax_irr: null, project_npv_yuan: null, project_static_payback_years: null, project_dynamic_payback_years: null },
+            audits: [...errs.map((detail, idx) => ({ id: `INPUT_RANGE_${idx + 1}`, category: "INPUT_VALIDATION", status: "BLOCKED", detail })), ...(v11.strict.audits || [])]
+          }
+        };
+      }
+    }
+
+    const pvCapOk = !validation.pvErrors.length && !validation.generalErrors.length && pv.generationKWh > 0 && Number(input.pvCapexYuanPerW) > 0 && Number(input.pvLifeYears) > 0 && input.pvDegradation !== "" && input.pvOpexYuanPerWYear !== "" && input.pvSelfUseRatio !== "" && (Number(input.pvSelfUseRatio) === 0 || input.retailTariff !== "") && (Number(input.pvSelfUseRatio) === 1 || input.exportTariff !== "");
+    const bessCapOk = !validation.bessErrors.length && !validation.generalErrors.length && Boolean(v11.strict?.readiness?.finance || bess.economicsReady);
     const hasPv = Number(input.roofAreaM2) > 0 || Number(input.pvCapacityOverrideMWp) > 0;
     const hasBess = Number(input.bessPowerMW) > 0 || Number(input.bessEnergyMWh) > 0;
     const strictPreTaxReady = hasPv && hasBess ? (pvCapOk && bessCapOk) : hasPv ? pvCapOk : hasBess ? bessCapOk : false;
     const strictAfterTaxReady = strictPreTaxReady && (Boolean(form.elements.financeV3TaxConfirmed?.checked) || (input.incomeTaxRate !== "" && Number(form.elements.financeV3DepYears?.value) > 0));
-    const strictEquityReady = strictPreTaxReady && (Boolean(v11.strict?.readiness?.equity) || (input.debtShare !== "" && (Number(input.debtShare) === 0 || (input.debtInterestRate !== "" && Number(input.debtTenorYears) > 0))));
+    const strictEquityReady = strictPreTaxReady && !validation.financingErrors.length && (Boolean(v11.strict?.readiness?.equity) || (input.debtShare !== "" && (Number(input.debtShare) === 0 || (input.debtInterestRate !== "" && Number(input.debtTenorYears) > 0 && Boolean(value("repaymentMethod") || value("financeV3Method"))))));
     const strictMeta = { preTaxReady: strictPreTaxReady, afterTaxReady: strictAfterTaxReady, equityReady: strictEquityReady, pvPreTaxReady: pvCapOk, bessPreTaxReady: bessCapOk, comboPreTaxReady: pvCapOk && bessCapOk };
     const enrichedInput = {
       ...input,
@@ -449,12 +610,14 @@
       bessLaterYearDegradation: value("bessLaterYearDegradation")
     };
     const confidence = Confidence.evaluate(enrichedInput, { pv, bess, combo, v11Strict: v11.strict }, loadedCase, strictMeta);
-    current = { input, rawInput, pv, bess, combo, v11, confidence, loadedCase, assumption: assumptionRun, assumptionState: assumptionStateSnapshot(), pvHoursAudit: currentPVHoursAudit, raw: rawForm(), canonicalRecord: currentCanonicalRecord, intakeEvidence };
+    current = { input, rawInput, pv, bess, combo, v11, confidence, validation, adoptedProvinceRef, loadedCase, assumption: assumptionRun, assumptionState: assumptionStateSnapshot(), pvHoursAudit: currentPVHoursAudit, raw: rawForm(), canonicalRecord: currentCanonicalRecord, intakeEvidence };
     const e2eSnapshot = JSON.parse(JSON.stringify({
       canonical: currentCanonicalRecord,
       smart_intake: intakeReport,
       raw_project_input: rawInput,
       effective_model_input: input,
+      validation,
+      adopted_province_ref: adoptedProvinceRef,
       confidence: {
         completeness: confidence.completeness,
         evidence_completeness: confidence.evidence_completeness,
@@ -515,7 +678,7 @@
         : `<small>${applied ? "已进入当前情景计算；原始客户字段仍保持Unknown" : "未采用"}</small>`;
       return `<article class="assumption-card ${pending ? "pending" : applied ? "confirmed" : ""} ${retainedUnknown ? "retained-unknown" : ""}" data-assumption-field="${escapeHTML(item.field)}"><details class="assumption-evidence" open><summary><span class="estimate-tag">${provenanceTag}${escapeHTML(item.label)}</span><strong>推荐基准值 P50：${formatNumber(item.p50, 4)} ${escapeHTML(item.unit)}</strong><small>发现案例库建议 · 点击查看/收起来源证据</small></summary><div class="assumption-evidence-body"><span>P25 ${formatNumber(item.p25, 4)} / P50 ${formatNumber(item.p50, 4)} / P75 ${formatNumber(item.p75, 4)} / 均值 ${formatNumber(item.mean, 4)}</span><p class="assumption-meta">原始状态：数据缺失 · 有效样本N=${item.N} · 地区：${escapeHTML(item.province || item.region)}（${escapeHTML(item.region)}） · 项目类型：${escapeHTML(item.projectType)} · 规模区间：${escapeHTML(item.sizeBand)}<br>匹配层级：${escapeHTML(item.matchingTierLabel)} · 来源规模：${escapeHTML(item.sourceSizeBand || item.sizeBand)}<br>案例库版本 ${escapeHTML(item.dataVersion)} · 证据${escapeHTML(item.evidenceGrades.join("/"))}<br>${item.isDerived ? "样本含可追溯推导值" : "公开披露值"} · 估算时间 ${escapeHTML(item.estimatedAt)}<br>来源案例：${escapeHTML(item.sourceCaseIds.join("、"))}<br>${escapeHTML(policyExplanation)}</p>${validation}${sourceLinks ? `<div class="assumption-sources">${sourceLinks}</div>` : `<small>来源网址未进入当前索引；保留来源ID追溯。</small>`}</div></details>${confirmActions}</article>`;
     }).join("");
-    const scenarioRows = (assumptionRun.scenarios || []).map((row) => `<tr><td>${({ CONSERVATIVE: "保守", BASE: "基准", OPTIMISTIC: "乐观" })[row.scenario]}</td><td>${formatNumber(row.input.pvEquivalentHours, 2)}小时</td><td>${row.pv.generationKWh === null ? "—" : `${formatNumber(row.pv.generationKWh / 10000, 2)}万kWh`}</td><td>${formatMoney(row.pv.year1GrossValue)}</td><td>${formatPercent(row.combo.irr)}</td><td>${formatYears(row.combo.staticPayback)}</td></tr>`).join("");
+    const scenarioRows = (assumptionRun.scenarios || []).map((row) => `<tr><td>${({ CONSERVATIVE: "保守", BASE: "基准", OPTIMISTIC: "乐观" })[row.scenario]}</td><td>${formatNumber(row.input.pvEquivalentHours, 2)}小时</td><td>${row.pv.generationKWh === null ? "—" : `${formatNumber(row.pv.generationKWh / 10000, 2)}万kWh`}</td><td>${formatMoney(row.pv.year1GrossValue)}</td><td>${formatPercent(row.combo.irr)}</td><td>${formatPaybackFor(row.combo.staticPayback, row.combo)}</td></tr>`).join("");
     panel.className = "assumption-panel";
     const scenarioBoundary = assumptionRun.mode === "SCENARIO" ? `<p class="scope-warning"><strong>案例库情景假设，不是客户真实数据。</strong></p>` : "";
     const auditSourceLinks = (currentPVHoursAudit?.sources || []).map((source) => unknown(source.url) ? `<span>${escapeHTML(source.source_id)} · ${escapeHTML(source.title || source.organization)}</span>` : `<a href="${safeUrl(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(source.source_id)} · ${escapeHTML(source.title || source.organization)} ↗</a>`).join("");
@@ -553,8 +716,28 @@
     if (hoursSource) {
       const hoursApplied = assumptionRun.applied.find((row) => row.field === "pv_equivalent_hours");
       const hoursPending = displaySuggestions.find((row) => row.field === "pv_equivalent_hours");
-      hoursSource.className = `field-source-tag${hoursApplied?.applicationStatus === "USER_CONFIRMED" ? " confirmed" : ""}`;
-      hoursSource.textContent = currentDerivedPVHoursEvidence ? `【推导值】${formatNumber(currentDerivedPVHoursEvidence.value, 2)}小时/年；可展开查看原始字段与公式` : hoursApplied?.applicationStatus === "USER_CONFIRMED" ? `【用户确认的案例库估算】${formatNumber(hoursApplied.adoptedValue, 2)}小时/年` : assumptionRun.mode === "STRICT" && confirmedAssumptions.has("pv_equivalent_hours") ? "【数据缺失】严格测算不消费已确认的案例库建议" : retainedUnknownAssumptions.has("pv_equivalent_hours") ? "【数据缺失】已选择保持未知" : hoursPending ? `【案例库建议】发现P50 ${formatNumber(hoursPending.p50, 2)}小时/年，尚未采用` : value("pvEquivalentHours") ? "【真实数据】用户已输入" : "【数据缺失】当前没有满足政策的案例库建议";
+      const curHoursVal = Number(value("pvEquivalentHours"));
+      const curRegion = value("region");
+      const matchesAdoptedRef = adoptedProvinceRef && Number.isFinite(curHoursVal) && Math.abs(curHoursVal - Number(adoptedProvinceRef.hours)) < 1e-6;
+      const isCrossProvinceRef = matchesAdoptedRef && curRegion && curRegion !== adoptedProvinceRef.province;
+      hoursSource.className = `field-source-tag${isCrossProvinceRef ? " cross-province-warn" : (matchesAdoptedRef || hoursApplied?.applicationStatus === "USER_CONFIRMED") ? " confirmed" : ""}`;
+      hoursSource.textContent = isCrossProvinceRef
+        ? `【跨省参考告警】当前 ${formatNumber(adoptedProvinceRef.hours, 2)}小时/年 源自【${adoptedProvinceRef.province}】${adoptedProvinceRef.sourceLabel}，已切换至【${curRegion}】，请核对或更新同省参考`
+        : matchesAdoptedRef
+          ? `【数据库参考值·已确认｜来源：${adoptedProvinceRef.province} ${adoptedProvinceRef.sourceLabel}】${formatNumber(adoptedProvinceRef.hours, 2)}小时/年`
+          : currentDerivedPVHoursEvidence
+            ? `【推导值】${formatNumber(currentDerivedPVHoursEvidence.value, 2)}小时/年；可展开查看原始字段与公式`
+            : hoursApplied?.applicationStatus === "USER_CONFIRMED"
+              ? `【用户确认的案例库估算】${formatNumber(hoursApplied.adoptedValue, 2)}小时/年`
+              : assumptionRun.mode === "STRICT" && confirmedAssumptions.has("pv_equivalent_hours")
+                ? "【数据缺失】严格测算不消费已确认的案例库建议"
+                : retainedUnknownAssumptions.has("pv_equivalent_hours")
+                  ? "【数据缺失】已选择保持未知"
+                  : hoursPending
+                    ? `【案例库建议】发现P50 ${formatNumber(hoursPending.p50, 2)}小时/年，尚未采用`
+                    : value("pvEquivalentHours")
+                      ? "【真实数据】用户已输入"
+                      : "【数据缺失】当前没有满足政策的案例库建议";
     }
     byId("assumptionResultSummary")?.remove();
     byId("resultsRoot")?.insertAdjacentHTML("afterbegin", `<section id="assumptionResultSummary" class="assumption-panel"><p class="eyebrow">本次测算用了什么数据</p><strong>${modeLabels[assumptionRun.mode]} · ${levelLabel(assumptionRun.confidenceGrade)}</strong><p class="confidence-reason">${escapeHTML(confidenceReasons[assumptionRun.confidenceGrade])}</p><div class="assumption-counts"><span>真实输入 ${counts.realInput}项</span><span>案例库建议 ${counts.benchmarkEstimated}项</span><span>用户确认 ${counts.userConfirmed}项</span><span>情景假设 ${counts.scenarioAssumption}项</span><span>仍缺失 ${counts.unknown}项</span></div><small>已填写字段来源为${current.loadedCase?.tags?.includes("REAL") ? "【公开项目数据】" : "【真实数据】"}；案例库建议和情景假设绝不显示为真实数据。</small></section>`);
@@ -792,21 +975,21 @@
           resultMetric("pv_generation", "首年售电/节电毛收入", formatMoney(pv.year1GrossValue), pv.partialEconomicsBasis || "自发自用节电价值 + 余电上网价值", { preferHint: true }),
           resultMetric("pv_economics", "首年税前经营现金流", formatMoney(pv.year1PreTaxOperatingCash ?? pv.year1NetCash), "毛收入减年度运维（OPEX）", { preferHint: true }),
           resultMetric("pv_economics", "简化项目IRR（内部收益率）", formatPercent(pv.irr), `净现值（NPV）${formatMoney(pv.npv)}（详见下方独立财务复算）`, { preferHint: true }),
-          resultMetric("pv_economics", "静态投资回收期", formatYears(pv.staticPayback), `动态回收期 ${formatYears(pv.dynamicPayback)}`, { preferHint: true })
+          resultMetric("pv_economics", "静态投资回收期", formatPaybackFor(pv.staticPayback, pv), `动态回收期 ${formatPaybackFor(pv.dynamicPayback, pv)}`, { preferHint: true })
         ], "光伏模块独立测算，不受储能参数缺失阻断；完整税费与融资口径请查看下方独立财务复算。")}
         ${resultCard("储能固定方案测算", "储能模型V1 / V1.1（BESS）", v11?.strict?.readiness?.finance ? "PASS" : bess.status, [
           resultMetric("bess_configuration", "额定功率 / 容量", `${formatNumber(Number(current.input.bessPowerMW), 2)} MW / ${formatNumber(Number(current.input.bessEnergyMWh), 2)} MWh`, `${formatNumber(bess.durationHours)} 小时`),
           resultMetric("bess_economics", "首年峰谷套利毛收益", formatMoney(v11?.strict?.metrics?.year1_gross_arbitrage_yuan ?? bess.year1GrossArbitrage), `年放电 ${formatNumber(v11?.strict?.metrics?.year1_discharge_MWh ?? bess.annualDischargeMWh, 1)} MWh`, { preferHint: true }),
           resultMetric("bess_investment", "储能初始投资（CAPEX）", formatMoney(v11?.strictInput?.capex_total_yuan ?? bess.investmentYuan), `${formatNumber(bess.capexYuanPerWh, 3)} 元/Wh`, { preferHint: true }),
           resultMetric("bess_economics", "储能项目IRR（内部收益率）", formatPercent(v11?.strict?.metrics?.project_pre_tax_irr ?? bess.irr), `资本金IRR ${formatPercent(v11?.strict?.metrics?.equity_pre_tax_irr ?? bess.equityIRR)}`, { preferHint: true }),
-          resultMetric("bess_economics", "储能静态回收期", formatYears(v11?.strict?.metrics?.project_static_payback_years ?? bess.staticPayback), `动态 ${formatYears(v11?.strict?.metrics?.project_dynamic_payback_years ?? bess.dynamicPayback)}`, { preferHint: true }),
+          resultMetric("bess_economics", "储能静态回收期", formatPaybackFor(v11?.strict?.metrics?.project_static_payback_years ?? bess.staticPayback, v11?.strict?.readiness?.finance ? null : bess), `动态 ${formatPaybackFor(v11?.strict?.metrics?.project_dynamic_payback_years ?? bess.dynamicPayback, v11?.strict?.readiness?.finance ? null : bess)}`, { preferHint: true }),
           resultMetric("bess_optimal_capacity", "容量优化（Mode B）", "需15分钟负荷曲线", "固定方案复算不受此项阻断")
         ], bess.sizingConclusion)}
         ${resultCard("光储联合合并", v5Combo ? "独立税前现金流合并（PV V1.2 + 储能 V1.1）" : "独立现金流合并（防重复计价）", activeCombo.status, [
           resultMetric("combo_economics", "光储总投资", formatMoney(activeCombo.investmentYuan), "光伏与储能投资合计", { preferHint: true }),
           resultMetric("combo_economics", "首年净现金流", formatMoney(activeCombo.year1NetCash), v5Combo ? "全投资税前经营净现金流" : "简化税后非融资口径", { preferHint: true }),
           resultMetric("combo_economics", "组合IRR（内部收益率）", formatPercent(activeCombo.irr), `净现值（NPV）${formatMoney(activeCombo.npv)}`, { preferHint: true }),
-          resultMetric("combo_economics", "组合静态回收期", formatYears(activeCombo.staticPayback), `动态 ${formatYears(activeCombo.dynamicPayback)}`, { preferHint: true }),
+          resultMetric("combo_economics", "组合静态回收期", formatPaybackFor(activeCombo.staticPayback, activeCombo), `动态 ${formatPaybackFor(activeCombo.dynamicPayback, activeCombo)}`, { preferHint: true }),
           resultMetric("combo_economics", "组合年消纳电量", activeCombo.combinedUseKWh === null ? "—" : `${formatNumber(activeCombo.combinedUseKWh / 10000, 1)} 万kWh`, "已校核不超过企业年用电量", { preferHint: true })
         ], "光储组合基于独立能源边界合并现金流，不包含15分钟级联合优化调度。")}
       </div>
@@ -815,7 +998,7 @@
         <section class="panel analysis-panel"><div class="section-title"><div><span>现金流</span><h2>逐年现金流柱图</h2></div><small>${cashflow.length ? `第0–${cashflow.length - 1}年` : "待补齐经济性参数"}</small></div>${cashflow.length ? `<div class="cashflow-chart">${bars}</div>` : `<div class="empty-inline">补齐基础投资与电价参数后自动生成逐年现金流。</div>`}</section>
         <section class="panel analysis-panel"><div class="section-title"><div><span>下一步</span><h2>商务跟进建议</h2></div></div><ol class="action-list">${actions.map((item) => `<li>${escapeHTML(localizeUserText(item))}</li>`).join("")}</ol></section>
       </div>
-      <section class="panel analysis-panel sensitivity"><div class="section-title"><div><span>Δ</span><h2>敏感性分析</h2></div><small>${scenarios[0]?.basis || "基于当前有效输入（含确认利用小时）"}</small></div>${scenarios.length ? `<div class="table-wrap"><table><thead><tr><th>敏感性情景</th><th>项目投资</th><th>IRR（内部收益率）</th><th>NPV（净现值）</th><th>静态回收期</th><th>状态</th></tr></thead><tbody>${scenarios.map(({ name, result }) => `<tr><td>${escapeHTML(name)}</td><td>${formatMoney(result.investmentYuan)}</td><td>${formatPercent(result.irr)}</td><td>${formatMoney(result.npv)}</td><td>${formatYears(result.staticPayback)}</td><td><span class="badge ${statusClass(result.status)}">${statusText(result.status)}</span></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-inline">光伏或储能任一模块经济性就绪后自动生成敏感性分析表。</div>`}</section>`;
+      <section class="panel analysis-panel sensitivity"><div class="section-title"><div><span>Δ</span><h2>敏感性分析</h2></div><small>${scenarios[0]?.basis || "基于当前有效输入（含确认利用小时）"}</small></div>${scenarios.length ? `<div class="table-wrap"><table><thead><tr><th>敏感性情景</th><th>项目投资</th><th>IRR（内部收益率）</th><th>NPV（净现值）</th><th>静态回收期</th><th>状态</th></tr></thead><tbody>${scenarios.map(({ name, result }) => `<tr><td>${escapeHTML(name)}</td><td>${formatMoney(result.investmentYuan)}</td><td>${formatPercent(result.irr)}</td><td>${formatMoney(result.npv)}</td><td>${formatPaybackFor(result.staticPayback, result)}</td><td><span class="badge ${statusClass(result.status)}">${statusText(result.status)}</span></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-inline">光伏或储能任一模块经济性就绪后自动生成敏感性分析表。</div>`}</section>`;
   }
 
   function auditGroup(title, model, items) {
@@ -1098,28 +1281,54 @@
   function renderReport() {
     const { input, pv, bess, combo } = current;
     const confidence = current.confidence;
-    const actions = Model.nextActions(combo);
-    const criticalAudits = [...pv.audit, ...bess.audit, ...combo.audit].filter((item) => item.status !== "PASS").slice(0, 8);
+    const hasPv = Number(pv.capacityMWp) > 0 || Number(input.roofAreaM2) > 0 || Number(input.pvCapacityOverrideMWp) > 0;
+    const hasBess = Number(input.bessPowerMW) > 0 || Number(input.bessEnergyMWh) > 0;
+    const pvOnly = hasPv && !hasBess;
+    const bessOnly = !hasPv && hasBess;
+    const v5Combo = hasPv && hasBess && !combo.economicsReady ? computeV5ComboSummary() : null;
+    const activeCombo = v5Combo || combo;
+    const hasBlockingValidation = Boolean(current.validation?.blockingErrors?.length);
+    const pvPreTaxReady = !hasBlockingValidation && pv.generationKWh > 0 && Number(input.pvCapexYuanPerW) > 0 && Number(input.pvLifeYears) > 0 && input.pvDegradation !== "" && input.pvOpexYuanPerWYear !== "" && input.pvSelfUseRatio !== "" && (Number(input.pvSelfUseRatio) === 0 || input.retailTariff !== "") && (Number(input.pvSelfUseRatio) === 1 || input.exportTariff !== "");
+    const reportStatus = hasBlockingValidation
+      ? "BLOCKED"
+      : pvOnly
+        ? (pvPreTaxReady ? (pv.status === "BLOCKED" ? "REVIEW" : pv.status) : pv.status)
+        : bessOnly
+          ? (current.v11?.strict?.readiness?.finance ? "PASS" : bess.status)
+          : activeCombo.status;
+    const legacyCitOnlyMissing = pvPreTaxReady && !pv.economicsReady && (input.incomeTaxRate === "" || input.incomeTaxRate === null || input.incomeTaxRate === undefined);
+    const mapLegacyPvAudit = (item) => (legacyCitOnlyMissing && item.status === "BLOCKED")
+      ? { ...item, status: "REVIEW", detail: `${item.detail}（简化税后子模型待补所得税率；全投资税前独立复算已就绪）` }
+      : item;
+    const domainAudits = pvOnly
+      ? (pv.audit || []).map(mapLegacyPvAudit)
+      : bessOnly
+        ? [...(current.v11?.strict?.audits || []).map((a) => ({ status: a.status === "PASS" ? "PASS" : a.status === "REVIEW" ? "REVIEW" : "BLOCKED", label: a.id, detail: a.detail }))]
+        : [...(pv.audit || []).map(mapLegacyPvAudit), ...(activeCombo.audit || [])];
+    const criticalAudits = domainAudits.filter((item) => item.status !== "PASS").slice(0, 8);
+    const rawActions = Model.nextActions(activeCombo);
+    const actions = (reportStatus !== "BLOCKED")
+      ? rawActions.filter((a) => !/先处理审计中的阻断项|blocked audit/i.test(a))
+      : rawActions;
     const directCapacity = Number(current.rawInput.pvCapacityOverrideMWp) > 0;
     const capacityVerified = confidence.metrics.pv_capacity.status === "VERIFIED" || directCapacity;
     const capacityLabel = directCapacity ? "光伏直流装机容量（真实输入）" : capacityVerified ? "光伏容量（公开值）" : "光伏容量 P50";
     const capacityBand = directCapacity ? "来源资料直接提供；单位MWp已通过映射审计" : capacityVerified ? `模型情景带 ${formatNumber(pv.capacityLowMWp, 2)}–${formatNumber(pv.capacityHighMWp, 2)} MWp，仅作偏差比较` : `${formatNumber(pv.capacityLowMWp, 2)}–${formatNumber(pv.capacityHighMWp, 2)} MWp情景带`;
-    const pvOnly = Number(pv.capacityMWp) > 0 && !(Number(input.bessPowerMW) > 0 || Number(input.bessEnergyMWh) > 0);
     const kpi3 = pvOnly
       ? `<div><small>光伏静态初始投资</small><strong>${formatMoney(pv.investmentYuan)}</strong><span>模型采用静态投资；动态总投资${formatMoney(Number(current.canonicalRecord?.normalized?.pv_capex_dynamic_total_yuan))}独立保存</span></div>`
       : `<div><small>储能配置</small><strong>${formatNumber(Number(input.bessPowerMW), 2)} / ${formatNumber(Number(input.bessEnergyMWh), 2)}</strong><span>MW / MWh · ${formatNumber(bess.durationHours)}小时</span></div>`;
     const kpi4 = pvOnly
       ? `<div><small>首年售电毛收入</small><strong>${pv.year1GrossValue === null ? "数据不足·暂无法计算" : formatMoney(pv.year1GrossValue)}</strong><span>${escapeHTML(pv.partialEconomicsBasis || "未扣年度运营维护成本、税费和融资成本")}</span></div>`
-      : `<div><small>组合投资</small><strong>${formatMoney(combo.investmentYuan)}</strong><span>需同口径询价</span></div>`;
-    byId("reportRoot").innerHTML = `<article class="report-sheet panel"><header><div><p>ENERGY BD COPILOT · 项目初筛报告</p><h2>${escapeHTML(localizeUserText(input.projectName || "未命名项目"))}</h2><span>${escapeHTML(input.region)} · ${escapeHTML(input.industry || "行业待补充")} · ${new Date().toLocaleDateString("zh-CN")}</span></div><div class="report-status ${statusClass(combo.status)}"><small>结论</small><strong>${statusText(combo.status)}</strong></div></header><section class="report-kpis"><div><small>${capacityLabel}</small><strong>${formatNumber(pv.capacityMWp, 5)} MWp</strong><span>${capacityBand}</span></div><div><small>${pv.generationBasis?.periodBasis === "AVERAGE_ANNUAL" ? "多年平均年发电量" : "参考年度发电量"}</small><strong>${pv.generationKWh === null ? "—" : `${formatNumber(pv.generationKWh / 10000, 2)}万 kWh`}</strong><span>${pv.generationBasis ? `${escapeHTML(pv.generationBasis.sourceLabel)} · ${pv.generationBasis.hoursType === "NET" ? "净等效利用小时，不重复扣损失" : "毛等效利用小时"}` : "利用小时证据不足"}</span></div>${kpi3}${kpi4}<div><small>项目内部收益率</small><strong>${formatPercent(pvOnly ? pv.irr : combo.irr)}</strong><span>净现值 ${formatMoney(pvOnly ? pv.npv : combo.npv)}</span></div><div><small>回收期</small><strong>${formatYears(pvOnly ? pv.staticPayback : combo.staticPayback)}</strong><span>动态 ${formatYears(pvOnly ? pv.dynamicPayback : combo.dynamicPayback)}</span></div></section><section class="report-columns"><div><h3>审计与边界</h3><ul>${criticalAudits.length ? criticalAudits.map((item) => `<li><strong>${statusText(item.status)}：</strong>${escapeHTML(localizeUserText(item.label))} — ${escapeHTML(localizeUserText(item.detail))}</li>`).join("") : "<li>当前未发现阻断或复核项。</li>"}</ul></div><div><h3>BD下一步</h3><ol>${actions.map((item) => `<li>${escapeHTML(localizeUserText(item))}</li>`).join("")}</ol></div></section><footer><p>核心经济模型 ${displayModelVersion(Model.MODEL_VERSION)} · 发电量模型 ${displayGenerationVersion()} · 参数冻结日 ${Model.FROZEN_ON}</p><p>P25–P75为参数组合情景带，并非统计置信区间。本报告用于BD早期初筛，不替代可研、设计、税务、法务或投资决策。</p></footer></article><div class="report-actions"><button class="ghost" id="copyReportBtn">复制摘要</button><button class="primary" id="printReportBtn">打印 / 保存PDF</button></div>`;
+      : `<div><small>组合投资</small><strong>${formatMoney(activeCombo.investmentYuan)}</strong><span>需同口径询价</span></div>`;
+    byId("reportRoot").innerHTML = `<article class="report-sheet panel v5-legacy-report-sheet"><header><div><p>ENERGY BD COPILOT · 项目初筛报告</p><h2>${escapeHTML(localizeUserText(input.projectName || "未命名项目"))}</h2><span>${escapeHTML(input.region)} · ${escapeHTML(input.industry || "行业待补充")} · ${new Date().toLocaleDateString("zh-CN")}</span></div><div class="report-status ${statusClass(reportStatus)}"><small>结论</small><strong>${statusText(reportStatus)}</strong></div></header><section class="report-kpis"><div><small>${capacityLabel}</small><strong>${formatNumber(pv.capacityMWp, 5)} MWp</strong><span>${capacityBand}</span></div><div><small>${pv.generationBasis?.periodBasis === "AVERAGE_ANNUAL" ? "多年平均年发电量" : "参考年度发电量"}</small><strong>${pv.generationKWh === null ? "—" : `${formatNumber(pv.generationKWh / 10000, 2)}万 kWh`}</strong><span>${pv.generationBasis ? `${escapeHTML(pv.generationBasis.sourceLabel)} · ${pv.generationBasis.hoursType === "NET" ? "净等效利用小时，不重复扣损失" : "毛等效利用小时"}` : "利用小时证据不足"}</span></div>${kpi3}${kpi4}<div><small>项目内部收益率</small><strong>${formatPercent(pvOnly ? pv.irr : activeCombo.irr)}</strong><span>净现值 ${formatMoney(pvOnly ? pv.npv : activeCombo.npv)}</span></div><div><small>回收期</small><strong>${formatPaybackFor(pvOnly ? pv.staticPayback : activeCombo.staticPayback, pvOnly ? pv : activeCombo)}</strong><span>动态 ${formatPaybackFor(pvOnly ? pv.dynamicPayback : activeCombo.dynamicPayback, pvOnly ? pv : activeCombo)}</span></div></section><section class="report-columns"><div><h3>审计与边界</h3><ul>${criticalAudits.length ? criticalAudits.map((item) => `<li><strong>${statusText(item.status)}：</strong>${escapeHTML(localizeUserText(item.label))} — ${escapeHTML(localizeUserText(item.detail))}</li>`).join("") : "<li>当前未发现阻断或复核项。</li>"}</ul></div><div><h3>BD下一步</h3><ol>${actions.map((item) => `<li>${escapeHTML(localizeUserText(item))}</li>`).join("")}</ol></div></section><footer><p>核心经济模型 ${displayModelVersion(Model.MODEL_VERSION)} · 发电量模型 ${displayGenerationVersion()} · 参数冻结日 ${Model.FROZEN_ON}</p><p>P25–P75为参数组合情景带，并非统计置信区间。本报告用于BD早期初筛，不替代可研、设计、税务、法务或投资决策。</p></footer></article><div class="report-actions"><button class="ghost" id="copyReportBtn">复制摘要</button><button class="primary" id="printReportBtn">打印 / 保存PDF</button></div>`;
     const evidenceBoundary = `<section class="evidence-boundary"><h3>证据边界</h3><div class="report-confidence"><div><small>数据完整度</small><strong>${confidence.completeness.overall}%</strong><span>光伏 ${confidence.completeness.pv}% · 储能 ${confidence.completeness.bess}% · 财务 ${confidence.completeness.finance}%</span></div><div><small>自动降级</small><strong>${levelLabel(confidence.level.code)}</strong><span>${escapeHTML(localizeUserText(confidence.level.description))}</span></div><div><small>最大不确定项</small><strong>${escapeHTML(localizeUserText(confidence.maximum_uncertainty))}</strong></div></div><div class="report-evidence-grid"><div><h4>已验证结果</h4><ul>${confidence.verified.length ? confidence.verified.map((item) => `<li>${escapeHTML(localizeUserText(item))}</li>`).join("") : "<li>当前没有可直接作为真实结果的公开证据。</li>"}</ul></div><div><h4>模型估算结果</h4><ul>${confidence.estimated.length ? confidence.estimated.map((item) => `<li>${escapeHTML(localizeUserText(localizeMetricItem(item)))}</li>`).join("") : "<li>无。</li>"}</ul></div><div><h4>数据不足·暂无法计算的结果</h4><ul>${confidence.unavailable.length ? confidence.unavailable.map((item) => `<li>${escapeHTML(localizeUserText(localizeMetricItem(item)))}</li>`).join("") : "<li>无。</li>"}</ul></div><div><h4>数据缺失与关键缺失</h4><p>${escapeHTML(confidence.completeness.unknown.map(localizeUserText).join("、") || "无")}</p></div><div><h4>模型假设</h4><ul>${confidence.assumptions.length ? confidence.assumptions.map((item) => `<li>${escapeHTML(localizeUserText(item))}</li>`).join("") : "<li>未识别额外假设。</li>"}</ul></div><div><h4>真实案例回测依据</h4><ul>${confidence.benchmark_basis.map((item) => `<li>${escapeHTML(localizeUserText(item.replaceAll("Calibration", "校准集").replaceAll("Global", "全区域样本")))}</li>`).join("")}</ul></div><div><h4>需要客户补充的资料</h4><p>${escapeHTML(confidence.completeness.critical_missing.map(localizeUserText).join("、") || "进入专业复核阶段所需原始文件")}</p></div><div><h4>当前结果允许用途</h4><p>${escapeHTML(localizeUserText(confidence.allowed_use))}</p><h4>当前结果禁止用途</h4><p>${escapeHTML(localizeUserText(confidence.prohibited_use))}</p></div></div></section>`;
     byId("reportRoot").querySelector(".report-sheet footer")?.insertAdjacentHTML("beforebegin", evidenceBoundary);
-    byId("reportRoot").querySelector(".report-sheet footer")?.insertAdjacentHTML("beforebegin", v11ReportHTML());
-    const bessOnly = !(Number(pv.capacityMWp) > 0) && (Number(input.bessPowerMW) > 0 || Number(input.bessEnergyMWh) > 0);
+    if (hasBess) byId("reportRoot").querySelector(".report-sheet footer")?.insertAdjacentHTML("beforebegin", v11ReportHTML());
     const activeEconKey = pvOnly ? "pv_economics" : bessOnly ? "bess_economics" : "combo_economics";
-    if (confidenceMetric(activeEconKey).status === "UNAVAILABLE") {
+    if (hasBlockingValidation || confidenceMetric(activeEconKey).status === "UNAVAILABLE") {
       const kpis = byId("reportRoot").querySelectorAll(".report-kpis > div");
-      (pvOnly ? [4, 5] : [3, 4, 5]).forEach((index) => { if (kpis[index]) { kpis[index].querySelector("strong").textContent = "数据不足·暂无法计算"; kpis[index].querySelector("span").textContent = confidenceMetric(activeEconKey).reason; } });
+      const blockReason = hasBlockingValidation ? current.validation.blockingErrors[0] : confidenceMetric(activeEconKey).reason;
+      (pvOnly ? [4, 5] : [3, 4, 5]).forEach((index) => { if (kpis[index]) { kpis[index].querySelector("strong").textContent = hasBlockingValidation ? "参数越界·已阻断" : "数据不足·暂无法计算"; kpis[index].querySelector("span").textContent = blockReason; } });
     } else if (bessOnly && current.v11?.strict?.readiness?.finance) {
       const kpis = byId("reportRoot").querySelectorAll(".report-kpis > div");
       const m = current.v11.strict.metrics;
@@ -1138,7 +1347,7 @@
     byId("copyReportBtn").addEventListener("click", async () => {
       const finSnap = window.V3_FINANCE_SNAPSHOT?.result;
       const finIrrText = finSnap?.preTax?.irr != null ? `项目税前IRR ${formatPercent2(finSnap.preTax.irr)}${finSnap.afterTax?.irr != null ? ` / 税后IRR ${formatPercent2(finSnap.afterTax.irr)}` : ""}` : "";
-      const summary = `${localizeUserText(input.projectName || "未命名项目")}\n测算层级：${current.confidence.level.name || levelLabel(current.confidence.level.code)}\n光伏容量：${gated("pv_capacity", `${formatNumber(pv.capacityMWp, 3)}MWp`)}；首年发电：${gated("pv_generation", `${formatNumber(pv.generationKWh, 0)}kWh`)}\n储能配置：${gated("bess_configuration", `${formatNumber(Number(input.bessPowerMW), 3)}MW/${formatNumber(Number(input.bessEnergyMWh), 3)}MWh`)}\n核心经济性：${finIrrText || (pvOnly ? `光伏投资${formatMoney(pv.investmentYuan)}；简化IRR ${formatPercent(pv.irr)}` : bessOnly ? `储能投资${formatMoney(current.v11?.strictInput?.capex_total_yuan ?? bess.investmentYuan)}；IRR ${formatPercent(current.v11?.strict?.metrics?.project_pre_tax_irr ?? bess.irr)}` : `组合投资${formatMoney(combo.investmentYuan)}；IRR ${formatPercent(combo.irr)}`)}\n允许用途：${current.confidence.allowed_use}\n禁止用途：${current.confidence.prohibited_use}`;
+      const summary = `${localizeUserText(input.projectName || "未命名项目")}\n测算层级：${current.confidence.level.name || levelLabel(current.confidence.level.code)}\n光伏容量：${gated("pv_capacity", `${formatNumber(pv.capacityMWp, 3)}MWp`)}；首年发电：${gated("pv_generation", `${formatNumber(pv.generationKWh, 0)}kWh`)}\n储能配置：${gated("bess_configuration", `${formatNumber(Number(input.bessPowerMW), 3)}MW/${formatNumber(Number(input.bessEnergyMWh), 3)}MWh`)}\n核心经济性：${finIrrText || (pvOnly ? `光伏投资${formatMoney(pv.investmentYuan)}；简化IRR ${formatPercent(pv.irr)}` : bessOnly ? `储能投资${formatMoney(current.v11?.strictInput?.capex_total_yuan ?? bess.investmentYuan)}；IRR ${formatPercent(current.v11?.strict?.metrics?.project_pre_tax_irr ?? bess.irr)}` : `组合投资${formatMoney(activeCombo.investmentYuan)}；IRR ${formatPercent(activeCombo.irr)}`)}\n允许用途：${current.confidence.allowed_use}\n禁止用途：${current.confidence.prohibited_use}`;
       try { await navigator.clipboard.writeText(summary); showToast("一页商业报告摘要已复制"); } catch { showToast("浏览器未允许复制，请使用打印功能"); }
     });
   }
@@ -1243,10 +1452,24 @@
     if (event.target?.classList?.contains("run-blocker-field")) clearRunBlocker();
     if (event.target?.name === "pvEquivalentHours") {
       pvHoursManuallyEdited = true;
+      adoptedProvinceRef = null;
       confirmedAssumptions.delete("pv_equivalent_hours");
       retainedUnknownAssumptions.delete("pv_equivalent_hours");
       delete confirmedAssumptionEvidence.pv_equivalent_hours;
       syncAssumptionState();
+    }
+    if (event.target?.name === "equityShare" && form.elements.financeV3Equity) {
+      form.elements.financeV3Equity.value = event.target.value;
+    }
+    if (event.target?.name === "debtInterestRate" && form.elements.financeV3Rate) {
+      form.elements.financeV3Rate.value = event.target.value;
+    }
+    if (event.target?.name === "debtTenorYears" && form.elements.financeV3Tenor) {
+      form.elements.financeV3Tenor.value = event.target.value;
+    }
+    if (event.target?.name === "repaymentMethod" && form.elements.financeV3Method) {
+      const mMap = { "等额本金": "EQUAL_PRINCIPAL", "等额本息": "ANNUITY" };
+      form.elements.financeV3Method.value = mMap[event.target.value] || "";
     }
     calculate();
   });
@@ -1298,6 +1521,13 @@
     loadHubeiV11Benchmark,
     showToast,
     getCurrent: () => current,
+    adoptProvinceRefHours: (province, hours, sourceLabel = "PV案例库V2 P50") => {
+      adoptedProvinceRef = { province, hours: Number(hours), sourceLabel };
+      pvHoursManuallyEdited = false;
+      form.elements.pvEquivalentHours.value = String(hours);
+      calculate();
+    },
+    getAdoptedProvinceRef: () => adoptedProvinceRef,
     parseAndRenderIntake: (text) => {
       byId("smartIntakePanel").hidden = false;
       byId("intakeText").value = text;

@@ -422,11 +422,23 @@ button.ghost {
   color: #ffffff !important;
   border: none !important;
   box-shadow: 0 6px 20px rgba(15, 41, 66, 0.25) !important;
+  pointer-events: none !important;
+}
+.field-source-tag.cross-province-warn,
+.v5-cross-prov-warn {
+  background: #fef3c7 !important;
+  color: #92400e !important;
+  border: 1px solid #f59e0b !important;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-top: 6px;
 }
 
-/* Mobile Single-Handed Adaptation (390px and below — zero horizontal overflow!) */
+/* Mobile Single-Handed Adaptation (390px / 360px / 320px — zero horizontal overflow & unblocked submit!) */
 @media (max-width: 768px) {
-  main { padding: 10px 10px 88px !important; }
+  main { padding: 10px 10px 136px !important; }
   .appbar { padding: 10px 12px !important; }
   .appbar .header-actions { width: 100%; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 2px; gap: 6px; }
   .appbar .header-actions button, .appbar .header-actions label, .v5-mode-switch button { white-space: nowrap !important; flex-shrink: 0; }
@@ -437,12 +449,47 @@ button.ghost {
   .v5-steps { grid-template-columns: 1fr; gap: 6px; }
   .v5-res-grid, .v5-l1-grid, .v5-exec-kpis, .v5-exec-qa { grid-template-columns: 1fr !important; }
   .v5-mobile-nav { display: grid; }
-  .toast { bottom: 72px !important; left: 12px !important; right: 12px !important; transform: none !important; max-width: calc(100vw - 24px) !important; }
+  .toast { top: 68px !important; bottom: auto !important; left: 12px !important; right: 12px !important; transform: translateY(-180%) !important; max-width: calc(100vw - 24px) !important; pointer-events: none !important; }
+  .toast.show { transform: translateY(0) !important; }
+  .form-actions { flex-wrap: wrap; padding-bottom: 24px; }
+  .form-actions button { width: 100%; }
   .result-grid, .analysis-grid, .v11-split, .form-grid { grid-template-columns: 1fr !important; }
   .table-wrap, .v3-scroll { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   button, input, select { max-width: 100%; box-sizing: border-box; }
   .v5-compare-head { flex-direction: column; align-items: flex-start; }
   .v5-hist-toolbar { width: 100%; }
+}
+
+/* Crisp Single-Page A4 Executive Report Print Layout */
+@media print {
+  @page { size: A4 portrait; margin: 8mm; }
+  .appbar, .workspace-head, #v5WorkflowBar, .tabs, #v5MobileNav, .toast,
+  #input, #results, #audit, #benchmark, #compare, #validation,
+  .report-actions, .v5-legacy-report-sheet, #financeV3Report, #reportRootLegacyBoundary {
+    display: none !important;
+  }
+  html, body { background: #ffffff !important; color: #0f172a !important; margin: 0 !important; padding: 0 !important; font-size: 11px !important; line-height: 1.38 !important; }
+  main { padding: 0 !important; max-width: none !important; margin: 0 !important; }
+  #report { display: block !important; }
+  #v5ExecReportCard {
+    display: block !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 6px !important;
+    padding: 12px 14px !important;
+    box-shadow: none !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+  #v5ExecReportCard .v5-exec-head { margin-bottom: 8px !important; padding-bottom: 6px !important; border-bottom: 1.5px solid #0f2942 !important; }
+  #v5ExecReportCard h2 { font-size: 15px !important; margin: 2px 0 !important; }
+  #v5ExecReportCard .v5-exec-kpis { display: grid !important; grid-template-columns: repeat(5, 1fr) !important; gap: 6px !important; margin: 8px 0 !important; }
+  #v5ExecReportCard .v5-exec-kpis > div { padding: 6px 8px !important; border: 1px solid #cbd5e1 !important; border-radius: 6px !important; }
+  #v5ExecReportCard .v5-exec-kpis strong { font-size: 13px !important; }
+  #v5ExecReportCard .v5-exec-qa { display: grid !important; grid-template-columns: repeat(2, 1fr) !important; gap: 6px !important; margin: 8px 0 !important; }
+  #v5ExecReportCard .v5-exec-qa > div { padding: 6px 8px !important; border: 1px solid #e2e8f0 !important; border-radius: 6px !important; page-break-inside: avoid !important; }
+  #v5ExecReportCard .v5-exec-qa dt { font-size: 11px !important; margin-bottom: 2px !important; }
+  #v5ExecReportCard .v5-exec-qa dd { font-size: 10.5px !important; margin: 0 !important; }
+  #v5ExecReportCard .v5-exec-print-foot { display: block !important; margin-top: 8px !important; padding-top: 6px !important; border-top: 1px solid #cbd5e1 !important; font-size: 9.5px !important; color: #475569 !important; }
 }
 
 /* V5.0-RC2 Workspace, Mode B, Period Audit & Ch. 18 Explainer */

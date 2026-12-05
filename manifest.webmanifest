@@ -1,13 +1,14 @@
 {
-  "name": "Energy BD Copilot V3.0 宁德时代面试版",
-  "short_name": "Energy BD",
-  "description": "冻结光伏/储能核心、需要确认的案例建议、显式税务融资复算与真实案例验证面试版",
-  "start_url": "/",
+  "name": "Energy BD Copilot V5.0｜新能源与零碳业务开发智能测算助手",
+  "short_name": "Energy BD V5",
+  "description": "面向工商业光伏、用户侧储能与光储联合项目的全流程商务测算工作台（V5.0 候选版）",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#07131f",
-  "theme_color": "#07131f",
+  "background_color": "#0f2942",
+  "theme_color": "#0f2942",
   "lang": "zh-CN",
   "icons": [
-    { "src": "/icons/app-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    { "src": "./icons/app-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
   ]
 }

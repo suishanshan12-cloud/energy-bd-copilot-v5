@@ -335,13 +335,28 @@
         : `<span>${escape(label)}</span>`;
     }).join("");
 
+    const adoptedRef = window.EnergyBDApp?.getAdoptedProvinceRef?.();
+    const curHoursVal = Number(form.elements.pvEquivalentHours?.value);
+    const isUsingAdoptedRef = adoptedRef && Number.isFinite(curHoursVal) && Math.abs(curHoursVal - Number(adoptedRef.hours)) < 1e-6;
+    const isCrossProvMismatch = isUsingAdoptedRef && adoptedRef.province !== prov;
+
+    const actionHtml = isCrossProvMismatch
+      ? `<div class="v5-cross-prov-warn">⚠️ 跨省参考告警：当前利用小时（${fmt(adoptedRef.hours, 1)} h/年）源自【${escape(adoptedRef.province)}】${escape(adoptedRef.sourceLabel)}，已切换至【${escape(prov)}】，请核对或更换为本省参考！</div>${hoursP50 ? `<button type="button" class="primary v5-apply-hours" id="v5AdoptProvHoursBtn">切换采用${escape(prov)}同省案例P50参考小时（${fmt(hoursP50, 1)} h/年）</button>` : ""}`
+      : hoursP50 && !hasHoursAlready
+        ? `<button type="button" class="primary v5-apply-hours" id="v5AdoptProvHoursBtn">采用${escape(prov)}同省案例P50参考小时（${fmt(hoursP50, 1)} h/年）</button>`
+        : isUsingAdoptedRef
+          ? `<span class="v5-adopted-note">✓ 已确认采用【${escape(adoptedRef.province)}】${escape(adoptedRef.sourceLabel)}参考小时（${fmt(adoptedRef.hours, 1)} h/年，标明数据库参考来源）</span>`
+          : hasHoursAlready
+            ? `<span class="v5-adopted-note">✓ 已填入年等效利用小时（${fmt(form.elements.pvEquivalentHours.value, 1)} h/年），系统不会覆盖您的输入</span>`
+            : "";
+
     panel.innerHTML = `
       <div class="v5-res-head">
         <div>
           <span class="v5-tag ref">数据库参考值 · 非客户实测</span>
           <h4>${escape(prov)}${cityHit ? ` · ${escape(cityHit.name)}` : ""}（${escape(pData.region)}）全国资源与案例自动匹配</h4>
         </div>
-        <small>源自 SQLite 全国资源库(6,288点) & PV案例库V2(313例)</small>
+        <small>源自 SQLite 全国资源库(6,288点: CAS 5,328 + NASA 960) & PV案例库V2(313合格例)</small>
       </div>
       <div class="v5-res-grid">
         <div class="v5-res-card">
@@ -361,15 +376,19 @@
         </div>
       </div>
       <div class="v5-res-actions">
-        ${hoursP50 && !hasHoursAlready ? `<button type="button" class="primary v5-apply-hours" id="v5AdoptProvHoursBtn">采用${escape(prov)}同省案例P50参考小时（${fmt(hoursP50, 1)} h/年）</button>` : hasHoursAlready ? `<span class="v5-adopted-note">✓ 已填入年等效利用小时（${fmt(form.elements.pvEquivalentHours.value, 1)} h/年），系统不会覆盖您的输入</span>` : ""}
+        ${actionHtml}
         <small class="v5-res-note">注：水平面辐照度(GHI)不等同于光伏发电利用小时；同省参考值须经确认才进入测算。</small>
       </div>
       ${sampleLinks ? `<details class="v5-res-sources"><summary>查看${escape(prov)}代表案例与原始来源（共${v2.qualified_n}例）</summary><div class="v5-source-list">${sampleLinks}</div></details>` : ""}`;
 
     document.getElementById("v5AdoptProvHoursBtn")?.addEventListener("click", () => {
-      form.elements.pvEquivalentHours.value = String(hoursP50);
-      form.elements.pvEquivalentHours.dispatchEvent(new Event("input", { bubbles: true }));
-      window.EnergyBDApp?.showToast(`已确认采用${prov}同省PV案例库V2中位数 ${hoursP50} 小时/年（已标明参考来源）`);
+      if (window.EnergyBDApp?.adoptProvinceRefHours) {
+        window.EnergyBDApp.adoptProvinceRefHours(prov, hoursP50, "PV案例库V2 P50");
+      } else {
+        form.elements.pvEquivalentHours.value = String(hoursP50);
+        form.elements.pvEquivalentHours.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      window.EnergyBDApp?.showToast(`已确认采用${prov}同省PV案例库V2中位数 ${hoursP50} 小时/年（已标明数据库参考来源）`);
     });
   }
 
@@ -429,14 +448,15 @@
     const genMid = estCapMid * 1000 * hoursUsed;
     const genHigh = estCapHigh * 1000 * refHoursHigh;
 
-    const opexMid = estCapMid * 1e6 * (Number(i.pvOpexYuanPerWYear) > 0 ? Number(i.pvOpexYuanPerWYear) : 0.05);
+    const opexRate = i.pvOpexYuanPerWYear !== "" && i.pvOpexYuanPerWYear !== null && i.pvOpexYuanPerWYear !== undefined && Number.isFinite(Number(i.pvOpexYuanPerWYear)) ? Number(i.pvOpexYuanPerWYear) : 0.05;
+    const opexMid = estCapMid * 1e6 * opexRate;
     const revLow = genLow * blendedTariff;
     const revMid = genMid * blendedTariff;
     const revHigh = genHigh * blendedTariff;
     const netMid = Math.max(1, revMid - opexMid);
     const paybackMid = invMid > 0 ? invMid / netMid : null;
-    const paybackLow = invLow > 0 && revHigh > opexMid ? invLow / (revHigh - estCapLow * 1e6 * 0.05) : null;
-    const paybackHigh = invHigh > 0 && revLow > estCapHigh * 1e6 * 0.05 ? invHigh / (revLow - estCapHigh * 1e6 * 0.05) : null;
+    const paybackLow = invLow > 0 && revHigh > estCapLow * 1e6 * opexRate ? invLow / (revHigh - estCapLow * 1e6 * opexRate) : null;
+    const paybackHigh = invHigh > 0 && revLow > estCapHigh * 1e6 * opexRate ? invHigh / (revLow - estCapHigh * 1e6 * opexRate) : null;
 
     // Missing items for next client follow-up
     const missing = [];
@@ -518,12 +538,15 @@
     const bessStrict = s.v11_strict_result || {};
     const hasPv = Number(pv.capacityMWp) > 0;
     const hasBess = Number(i.bessPowerMW) > 0 && Number(i.bessEnergyMWh) > 0;
-    const l1 = computeLevel1Screening(s);
+    const blockingErrors = s.validation?.blockingErrors || [];
+    const financingErrors = s.validation?.financingErrors || [];
+    const hasHardBlock = blockingErrors.length > 0;
+    const l1 = hasHardBlock ? null : computeLevel1Screening(s);
     const tier = s.confidence?.level?.tier ?? 0;
 
-    // A. Level 1 Quick Screening Card (shown on Results when strict/standard finance isn't yet ready!)
+    // A. Level 1 Quick Screening Card (shown on Results when strict/standard finance isn't yet ready and no hard block!)
     document.getElementById("v5Level1Card")?.remove();
-    if (l1 && !fin?.available && tier <= 1) {
+    if (l1 && !fin?.available && tier <= 1 && !hasHardBlock) {
       const card = document.createElement("section");
       card.id = "v5Level1Card";
       card.className = "panel v5-level1-card";
@@ -567,49 +590,63 @@
     const reportRoot = document.getElementById("reportRoot");
     if (reportRoot) {
       document.getElementById("v5ExecReportCard")?.remove();
-      const totalInv = fin?.available ? finBundle.input.capexYuan : hasPv && hasBess ? s.combo_result?.investmentYuan : hasPv ? pv.investmentYuan : bessStrict?.readiness?.finance ? s.v11_strict_input?.capex_total_yuan : l1?.invMid;
-      const y1Rev = fin?.rows?.[0]?.revenueExVATYuan ?? (hasPv ? pv.year1GrossValue : bessStrict?.metrics?.year1_gross_arbitrage_yuan ?? l1?.revMid);
-      const y1Net = fin?.rows?.[0]?.projectPreTaxYuan ?? (hasPv ? pv.year1PreTaxOperatingCash : bessStrict?.energy_schedule?.[0]?.project_pre_tax_cashflow_yuan);
-      const irrPre = fin?.preTax?.irr ?? (bessStrict?.readiness?.finance ? bessStrict.metrics.project_pre_tax_irr : null);
-      const irrAfter = fin?.afterTax?.irr ?? (hasPv && !hasBess ? pv.irr : hasPv && hasBess ? s.combo_result?.irr : null);
-      const eqIrr = fin?.equityAfterTax?.irr ?? fin?.equityPreTax?.irr ?? bessStrict?.metrics?.equity_pre_tax_irr;
-      const payback = fin?.preTax?.staticPayback ?? (bessStrict?.readiness?.finance ? bessStrict.metrics.project_static_payback_years : hasPv ? pv.staticPayback : l1?.paybackMid);
+      const totalInv = hasHardBlock ? null : (fin?.available ? finBundle.input.capexYuan : hasPv && hasBess ? s.combo_result?.investmentYuan : hasPv ? pv.investmentYuan : bessStrict?.readiness?.finance ? s.v11_strict_input?.capex_total_yuan : l1?.invMid);
+      const y1Rev = hasHardBlock ? null : (fin?.rows?.[0]?.revenueExVATYuan ?? (hasPv ? pv.year1GrossValue : bessStrict?.metrics?.year1_gross_arbitrage_yuan ?? l1?.revMid));
+      const y1Net = hasHardBlock ? null : (fin?.rows?.[0]?.projectPreTaxYuan ?? (hasPv ? pv.year1PreTaxOperatingCash : bessStrict?.energy_schedule?.[0]?.project_pre_tax_cashflow_yuan));
+      const irrPre = hasHardBlock ? null : (fin?.preTax?.irr ?? (bessStrict?.readiness?.finance ? bessStrict.metrics.project_pre_tax_irr : null));
+      const irrAfter = hasHardBlock ? null : (fin?.afterTax?.irr ?? (hasPv && !hasBess ? pv.irr : hasPv && hasBess ? s.combo_result?.irr : null));
+      const eqIrr = (hasHardBlock || financingErrors.length) ? null : (fin?.equityAfterTax?.irr ?? fin?.equityPreTax?.irr ?? bessStrict?.metrics?.equity_pre_tax_irr);
+      const payback = hasHardBlock ? null : (fin?.preTax?.staticPayback ?? (bessStrict?.readiness?.finance ? bessStrict.metrics.project_static_payback_years : hasPv ? pv.staticPayback : l1?.paybackMid));
+      const dynPayback = hasHardBlock ? null : (fin?.preTax?.dynamicPayback ?? null);
+      const npvPre = hasHardBlock ? null : (fin?.preTax?.npv ?? null);
 
       const irrForVerdict = irrPre ?? irrAfter;
-      const verdict = irrForVerdict !== null && irrForVerdict >= 0.10
-        ? "值得重点跟进（财务回报优良）"
-        : irrForVerdict !== null && irrForVerdict >= 0.065
-          ? "值得继续跟进（经济性达标，关注电价与造价核实）"
-          : irrForVerdict !== null
-            ? "谨慎跟进（当前测算收益率偏低，需优化造价或电价条件）"
-            : l1 ? l1.worthy : "资料不足，建议先完成基础客户信息采集";
+      const verdict = hasHardBlock
+        ? `参数越界或冲突 · 已硬阻断测算（${blockingErrors[0]}）`
+        : irrForVerdict !== null && irrForVerdict >= 0.10
+          ? "值得重点跟进（财务回报优良）"
+          : irrForVerdict !== null && irrForVerdict >= 0.065
+            ? "值得继续跟进（经济性达标，关注电价与造价核实）"
+            : irrForVerdict !== null
+              ? "谨慎跟进（当前测算收益率偏低，需优化造价或电价条件）"
+              : l1 ? l1.worthy : "资料不足，建议先完成基础客户信息采集";
 
       const pvScaleText = hasPv ? `${fmt(pv.capacityMWp, 3)} MWp（${pv.generationKWh ? `首年发电 ${fmt(pv.generationKWh / 10000, 1)} 万kWh` : "待核定等效利用小时"}）` : l1 ? `一级初估 ${fmt(l1.estCapLow, 2)}–${fmt(l1.estCapHigh, 2)} MWp（情景范围）` : "本项目未配置光伏";
       const bessScaleText = hasBess ? `${fmt(i.bessPowerMW, 2)} MW / ${fmt(i.bessEnergyMWh, 2)} MWh（固定方案复算，非15分钟最优容量）` : "当前未配置储能（如峰谷价差 ≥ 0.65元/度 可评估增配）";
       const comboText = hasPv && hasBess ? "光储独立现金流合并已校核企业年用电量上限；实际协同增效（光伏余电充储、需量管理）需获取15分钟负荷曲线后进一步量化。" : "单一技术路线项目；若客户具备明显峰谷价差或屋顶条件，可进一步对比光储联合方案。";
       const sensitivityKey = hasBess && !hasPv ? "峰谷价差（电价政策）与初始投资（CAPEX）对收益影响最大，其次为年循环次数。" : "购电电价、年等效利用小时与初始投资（CAPEX）对项目IRR（内部收益率）影响最为显著。";
       const risks = [
+        ...blockingErrors,
+        ...financingErrors,
         !hasPv && !hasBess ? "客户基础规模参数缺失" : null,
         hasBess && i.loadCurveAvailable !== "Yes" ? "缺少连续12个月15分钟负荷曲线，未验证尖峰/低谷时段实际可充放电窗口" : null,
         !fin?.readiness?.afterTax ? "当前尚未输入完整增值税/所得税及折旧明细，税后收益率仍需财务复核" : null,
         "屋顶结构承载、并网接入点容量、消防合规及地方分时电价政策调整风险"
       ].filter(Boolean).join("；");
-      const nextStep = (l1?.missing?.length ? l1.missing : ["向业主收集近12个月分时电费账单与15分钟负荷曲线", "安排现场踏勘核实屋顶/配电房条件", "组织至少两家EPC/设备商同口径报价"]).join("；");
+      const nextStep = hasHardBlock
+        ? `优先修正越界/冲突参数：${blockingErrors.join("；")}`
+        : (l1?.missing?.length ? l1.missing : ["向业主收集近12个月分时电费账单与15分钟负荷曲线", "安排现场踏勘核实屋顶/配电房条件", "组织至少两家EPC/设备商同口径报价"]).join("；");
+      const projTitle = i.projectName || "未命名项目";
+      const projMeta = `${i.region || "地区待定"}${i.industry ? ` · ${i.industry}` : ""} · 生成日期 ${new Date().toLocaleDateString("zh-CN")}`;
 
       const execCard = document.createElement("section");
       execCard.id = "v5ExecReportCard";
       execCard.className = "panel v5-exec-report";
       execCard.innerHTML = `
         <header class="v5-exec-head">
-          <div><span class="v5-tag ${fin?.available ? "live" : "scenario"}">${fin?.available ? "独立财务复算口径" : "一级情景初筛口径"}</span><h2>一页式商业决策摘要（回答商务核心11问）</h2></div>
+          <div>
+            <span class="v5-tag ${hasHardBlock ? "blocked" : fin?.available ? "live" : "scenario"}">${hasHardBlock ? "参数越界 · 已阻断" : fin?.available ? "独立财务复算口径" : "一级情景初筛口径"}</span>
+            <h2>${escape(projTitle)}｜一页式商业决策摘要</h2>
+            <small>${escape(projMeta)}</small>
+          </div>
           <div class="v5-exec-verdict">${escape(verdict)}</div>
         </header>
         <div class="v5-exec-kpis">
-          <div><small>项目总投资（CAPEX）</small><strong>${fmtMoney(totalInv)}</strong></div>
-          <div><small>首年节电/售电收入</small><strong>${fmtMoney(y1Rev)}</strong></div>
-          <div><small>首年税前净收益</small><strong>${fmtMoney(y1Net)}</strong></div>
-          <div><small>项目IRR（内部收益率）</small><strong>${irrPre !== null ? `${fmtPct(irrPre)}（税前）` : irrAfter !== null ? `${fmtPct(irrAfter)}（简化税后）` : "待补参"}</strong>${eqIrr ? `<span>资本金IRR ${fmtPct(eqIrr)}</span>` : ""}</div>
-          <div><small>静态投资回收期</small><strong>${payback ? `${fmt(payback, 2)} 年` : "待补参"}</strong></div>
+          <div><small>项目总投资（CAPEX）</small><strong>${hasHardBlock ? "已阻断" : fmtMoney(totalInv)}</strong></div>
+          <div><small>首年节电/售电收入</small><strong>${hasHardBlock ? "已阻断" : fmtMoney(y1Rev)}</strong></div>
+          <div><small>首年税前净收益</small><strong>${hasHardBlock ? "已阻断" : fmtMoney(y1Net)}</strong>${npvPre !== null ? `<span>NPV ${fmtMoney(npvPre)}</span>` : ""}</div>
+          <div><small>项目IRR（内部收益率）</small><strong>${hasHardBlock ? "已阻断" : irrPre !== null ? `${fmtPct(irrPre)}（税前）` : irrAfter !== null ? `${fmtPct(irrAfter)}（简化税后）` : "待补参"}</strong>${eqIrr ? `<span>资本金IRR ${fmtPct(eqIrr)}</span>` : financingErrors.length ? `<span>融资冲突·资本金已阻断</span>` : ""}</div>
+          <div><small>投资回收期</small><strong>${hasHardBlock ? "已阻断" : payback !== null ? `静态 ${fmt(payback, 2)} 年` : "待补参"}</strong>${dynPayback !== null ? `<span>动态 ${fmt(dynPayback, 2)} 年（首次穿越）</span>` : ""}</div>
         </div>
         <dl class="v5-exec-qa">
           <div><dt>1. 是否值得继续跟进？</dt><dd>${escape(verdict)}</dd></div>
@@ -617,9 +654,10 @@
           <div><dt>3. 储能配置规模建议</dt><dd>${escape(bessScaleText)}</dd></div>
           <div><dt>4. 光储联合优势与边界</dt><dd>${escape(comboText)}</dd></div>
           <div><dt>5. 关键敏感性因素</dt><dd>${escape(sensitivityKey)}</dd></div>
-          <div><dt>6. 主要商业风险</dt><dd>${escape(risks)}</dd></div>
+          <div><dt>6. 主要商业风险与口径告警</dt><dd>${escape(risks)}</dd></div>
           <div><dt>7. 下次与客户沟通确认清单</dt><dd>${escape(nextStep)}</dd></div>
-        </dl>`;
+        </dl>
+        <footer class="v5-exec-print-foot">Energy BD Copilot V5.0 · 现金流时点按初始投资 t=0、运营现金流按各年末计；动态/静态回收期均采用年度线性插值与首次穿越（First Crossing）口径。本摘要用于新能源商务早期初筛，不替代正式可研、税务及投资终审。</footer>`;
       reportRoot.prepend(execCard);
     }
   }

@@ -44,12 +44,30 @@
 
   function buildFinance(s){
     const i=s.effective_model_input||{},pv=s.pv_result||{},bess=s.v11_strict_result||{};
-    const hasPv=F.num(pv.capacityMWp)>0;
+    const validation=s.validation||(window.EnergyBDValidateInputs?window.EnergyBDValidateInputs(s.raw_project_input||{},i,s.canonical):{pvErrors:[],bessErrors:[],generalErrors:[],financingErrors:[],allErrors:[]});
+    const hasPv=F.num(pv.capacityMWp)>0||F.num(i.pvCapacityOverrideMWp)>0||F.num(i.roofAreaM2)>0;
     const hasBess=F.num(i.bessPowerMW)>0&&F.num(i.bessEnergyMWh)>0;
     let domain=userPickedDomain&&value('financeV3Domain')
       ? value('financeV3Domain')
       : hasPv&&hasBess ? 'COMBINED' : hasBess ? 'BESS' : 'PV';
     if(!userPickedDomain&&el('financeV3Domain')) el('financeV3Domain').value=domain;
+
+    const domainHardErrors=[
+      ...(validation.generalErrors||[]),
+      ...(domain!=='BESS'?(validation.pvErrors||[]):[]),
+      ...(domain!=='PV'?(validation.bessErrors||[]):[])
+    ];
+    if(domainHardErrors.length){
+      return {
+        domain,
+        input:{years:0,capexYuan:null,annual:[],source:'输入参数越界或冲突，已硬阻断测算',cashflowBasis:'OPERATING_YEAR_END',vatBasis:''},
+        result:{version:F.VERSION,available:false,errors:domainHardErrors,gaps:[],warnings:['检测到输入参数越界或内部冲突，系统已硬阻断财务计算，禁止输出误导性收益率。'],rows:[],preTax:null,afterTax:null,equityPreTax:null,equityAfterTax:null,loanSchedules:[],readiness:{preTax:false,afterTax:false,finance:false,depreciation:false}},
+        periodAudit:{pvYears:F.num(i.pvLifeYears),bessYears:F.num(i.bessLifeYears),financeYears:0,mismatch:false,replacementYear:null,replacementCostYuan:0,terminalRecoveryYuan:0},
+        autoPreTaxMode:false,
+        containsConfirmedBenchmark:false,
+        scenario:false
+      };
+    }
 
     const pYears=F.num(i.pvLifeYears),bYears=F.num(s.v11_strict_input?.operating_years)||F.num(i.bessLifeYears);
     const years=domain==='PV'?pYears:domain==='BESS'?bYears:Math.max(pYears||0,bYears||0);
@@ -76,7 +94,7 @@
       annual=bAnnual;
       investment=bCapex;
     }else{
-      const autoIndependent=!value('financeV3Basis'); // In automatic business pre-tax screening, show clearly labeled independent-boundary sum; in explicit Pro EX_VAT mode require checkbox
+      const autoIndependent=!value('financeV3Basis');
       if(!checked('financeV3Independent')&&!autoIndependent)block.push('光储合计需确认独立电网充电且未重复计价；未经确认不合并收益');
       if(pvReady&&bReady){
         annual=Array.from({length:years},(_,j)=>({revenueExVATYuan:(pAnnual[j]?.revenueExVATYuan||0)+(bAnnual[j]?.revenueExVATYuan||0),opexExVATYuan:(pAnnual[j]?.opexExVATYuan||0)+(bAnnual[j]?.opexExVATYuan||0)}));
@@ -98,7 +116,6 @@
       }
     }
 
-    // Automatic pre-tax bridge when core project data is complete so users aren't blocked by hidden Pro-mode checkboxes!
     const hasCoreCashflows=annual.length>0&&annual.length===years&&investment>0;
     const explicitBasis=value('financeV3Basis');
     const autoNoVatFallback=!explicitBasis&&hasCoreCashflows&&!checked('financeV3UseSourceAnnual')&&!raw;
@@ -132,24 +149,49 @@
 
     if(domain==='PV'&&pvReady&&Number(i.pvSelfUseRatio)>0&&F.num(i.annualLoadKWh)!==null&&pv.generationKWh*Number(i.pvSelfUseRatio)>Number(i.annualLoadKWh))block.push('光伏自用电量超过企业年用电量');
 
-    // Sync unified Project State financing & tax parameters cleanly into Finance V3!
+    // Financing cross-field consistency check (NEVER ignore main form debtShare when financeV3Equity/equityShare conflicts!)
+    const financeErrors=[...(validation.financingErrors||[])];
     const mainDebtShare=F.num(i.debtShare);
-    const mainEquityShare=rate('financeV3Equity')!==null?rate('financeV3Equity'):(rate('equityShare')!==null?rate('equityShare'):(mainDebtShare!==null?1-mainDebtShare:null));
-    const derivedDebtShare=mainEquityShare!==null?1-mainEquityShare:null;
-    const longLoanPrincipal=n('financeV3Loan')!==null?n('financeV3Loan'):(derivedDebtShare!==null&&investment>0?Math.round(investment*derivedDebtShare*100)/100:null);
+    const mainEqInput=rate('equityShare');
+    const v3EqInput=rate('financeV3Equity');
+    if(!financeErrors.length&&mainEqInput!==null&&mainDebtShare!==null&&Math.abs(mainEqInput+mainDebtShare-1)>1e-4){
+      financeErrors.push(`融资比例冲突：资本金比例（${fmt(mainEqInput*100,2)}%）与贷款比例（${fmt(mainDebtShare*100,2)}%）之和为 ${fmt((mainEqInput+mainDebtShare)*100,2)}%，不等于 100%，已阻断资本金测算。`);
+    }
+    if(!financeErrors.length&&v3EqInput!==null&&mainDebtShare!==null&&Math.abs(v3EqInput+mainDebtShare-1)>1e-4){
+      financeErrors.push(`融资比例冲突：独立财务资本金比例（${fmt(v3EqInput*100,2)}%）与主表单贷款比例（${fmt(mainDebtShare*100,2)}%）之和不等于 100%，已阻断资本金测算。`);
+    }
+    const hasFinanceConflict=financeErrors.length>0;
+    const effectiveEquityShare=hasFinanceConflict
+      ? (mainEqInput??v3EqInput)
+      : (mainEqInput!==null ? mainEqInput : (v3EqInput!==null ? v3EqInput : (mainDebtShare!==null ? 1-mainDebtShare : null)));
+    const effectiveDebtShare=hasFinanceConflict
+      ? mainDebtShare
+      : (mainDebtShare!==null ? mainDebtShare : (effectiveEquityShare!==null ? 1-effectiveEquityShare : null));
+
+    const explicitV3Loan=n('financeV3Loan');
+    if(!hasFinanceConflict&&explicitV3Loan!==null&&effectiveDebtShare!==null&&investment>0&&Math.abs(explicitV3Loan-investment*effectiveDebtShare)>Math.max(100,investment*0.005)){
+      financeErrors.push(`贷款本金（${fmt(explicitV3Loan/10000,2)}万元）与总投资×贷款比例（${fmt(investment*effectiveDebtShare/10000,2)}万元）不一致，已阻断资本金测算。`);
+    }
+    const longLoanPrincipal=explicitV3Loan!==null?explicitV3Loan:(effectiveDebtShare!==null&&investment>0?Math.round(investment*effectiveDebtShare*100)/100:null);
     const longLoanRate=rate('financeV3Rate')!==null?rate('financeV3Rate'):F.num(i.debtInterestRate);
     const longLoanTenor=n('financeV3Tenor')!==null?n('financeV3Tenor'):F.num(i.debtTenorYears);
-    const mainRepayRaw=value('financeV3Method')||value('repaymentMethod');
-    const longLoanMethod=mainRepayRaw==='等额本金'||mainRepayRaw==='EQUAL_PRINCIPAL'?'EQUAL_PRINCIPAL':mainRepayRaw==='等额本息'||mainRepayRaw==='ANNUITY'?'ANNUITY':mainRepayRaw==='CUSTOM'?'CUSTOM':(longLoanPrincipal>0&&longLoanRate!==null&&longLoanTenor>0?'EQUAL_PRINCIPAL':'');
+    const mainRepayRaw=(value('financeV3Method')||value('repaymentMethod')||'').trim();
+    // STRICT: Never silently default missing repayment method to EQUAL_PRINCIPAL when loan > 0!
+    const longLoanMethod=mainRepayRaw==='等额本金'||mainRepayRaw==='EQUAL_PRINCIPAL'
+      ? 'EQUAL_PRINCIPAL'
+      : mainRepayRaw==='等额本息'||mainRepayRaw==='ANNUITY'
+        ? 'ANNUITY'
+        : mainRepayRaw==='CUSTOM'
+          ? 'CUSTOM'
+          : '';
     const workingLoanPrincipal=n('financeV3WorkingLoan')!==null?n('financeV3WorkingLoan'):0;
     const loans=[
       {principalYuan:longLoanPrincipal,rate:longLoanRate,tenorYears:longLoanTenor,method:longLoanMethod,customPrincipal:list('financeV3Custom')},
       {principalYuan:workingLoanPrincipal,rate:rate('financeV3WorkingRate')??0,tenorYears:n('financeV3WorkingTenor')??0,method:value('financeV3WorkingMethod')||'EQUAL_PRINCIPAL',customPrincipal:list('financeV3WorkingCustom')}
     ];
     const construction=n('financeV3ConstructionInterest')!==null?n('financeV3ConstructionInterest'):0;
-    const capitalConfirmed=checked('financeV3CapitalConfirmed')||(autoNoVatFallback&&mainEquityShare!==null&&longLoanPrincipal!==null);
+    const capitalConfirmed=!financeErrors.length&&(checked('financeV3CapitalConfirmed')||(autoNoVatFallback&&effectiveEquityShare!==null&&longLoanPrincipal!==null));
 
-    // Sync CIT & Depreciation from main form if Pro fields not explicitly overridden
     const explicitCitList=list('financeV3CIT',x=>F.num(x)===null?null:Number(x)/100);
     const mainCit=F.num(i.incomeTaxRate);
     const citRates=explicitCitList||(mainCit!==null&&years>0?Array.from({length:years},()=>mainCit):null);
@@ -170,11 +212,21 @@
       },
       depreciation:{assetValueYuan:depAsset,years:depYears,salvageRate:depSalvage},
       finance:{
-        equityShare:mainEquityShare,debtShare:derivedDebtShare,loans,
+        equityShare:effectiveEquityShare,debtShare:effectiveDebtShare,loans,
         constructionInterestIncluded:capitalConfirmed&&construction!==null&&construction>=0&&investment>0&&construction<=investment
       }
     };
-    const result=block.length?{version:F.VERSION,available:false,errors:[],gaps:block,warnings:[],rows:[]}:F.calculate(input);
+    const result=block.length?{version:F.VERSION,available:false,errors:[],gaps:block,warnings:[],rows:[],preTax:null,afterTax:null,equityPreTax:null,equityAfterTax:null,loanSchedules:[],readiness:{preTax:false,afterTax:false,finance:false,depreciation:false}}:F.calculate(input);
+    if(financeErrors.length){
+      result.errors=[...(result.errors||[]),...financeErrors];
+      result.equityPreTax=null;
+      result.equityAfterTax=null;
+      if(result.readiness) result.readiness.finance=false;
+    }
+    if(longLoanPrincipal>0&&!longLoanMethod){
+      const msg='还款方式未确认（有贷款时须明确选择等额本金/等额本息/自定义计划，不静默假设）';
+      if(!(result.gaps||[]).includes(msg)) result.gaps=[...(result.gaps||[]),msg];
+    }
     const periodAudit={
       pvYears:pYears,
       bessYears:bYears,
@@ -187,6 +239,28 @@
     return {domain,input,result,periodAudit,autoPreTaxMode:autoNoVatFallback,containsConfirmedBenchmark:s.assumption?.applied?.some(x=>x.applicationStatus==='USER_CONFIRMED'),scenario:s.assumption?.mode==='SCENARIO'};
   }
 
+  function formatStaticPayback(v){
+    if(!v) return '待补参';
+    if(v.staticPayback===null||v.staticPayback===undefined) return '期内未收回';
+    const d=v.staticPaybackDetail||{};
+    const notes=[];
+    if(d.reversedAfterCrossing) notes.push(`首次穿越；第${(d.reversalYears||[]).join('/')}年累计转负`);
+    if(d.terminalLumpSum) notes.push('末年一次性回收·线性插值');
+    return `${fmt(v.staticPayback,2)}年${notes.length?`（${notes.join('；')}）`:''}`;
+  }
+
+  function formatDynamicPayback(v){
+    if(!v) return '待补参';
+    const d=v.dynamicPaybackDetail||{};
+    if(d.reason==='MISSING_DISCOUNT_RATE') return '缺折现率';
+    if(d.reason==='INVALID_DISCOUNT_RATE') return '折现率越界';
+    if(v.dynamicPayback===null||v.dynamicPayback===undefined) return '期内未收回';
+    const notes=[];
+    if(d.reversedAfterCrossing) notes.push(`首次穿越；第${(d.reversalYears||[]).join('/')}年累计折现转负，期末NPV=${money(v.npv)}`);
+    if(d.terminalLumpSum) notes.push('末年一次性回收·年度线性插值');
+    return `${fmt(v.dynamicPayback,2)}年${notes.length?`（${notes.join('；')}）`:''}`;
+  }
+
   function buildGapExplainerRows(s,bundle){
     const r=bundle.result, i=s.effective_model_input||{}, rows=[];
     const hasPv=F.num(s.pv_result?.capacityMWp)>0||F.num(i.roofAreaM2)>0;
@@ -194,6 +268,9 @@
     const hasPreTax=r.available&&r.preTax&&r.preTax.irr!==null;
     const hasEqPreTax=r.available&&r.equityPreTax&&r.equityPreTax.irr!==null;
     const hasAfterTax=r.available&&r.afterTax&&r.afterTax.irr!==null;
+    if(r.errors?.length){
+      rows.push(['受影响财务指标（已硬阻断）',r.errors.join('；'),'存在参数越界或融资/投资口径冲突，继续输出收益率将产生误导性结论','已阻断受影响经济指标，防止错误决策','按提示修正越界参数或统一融资比例（资本金比例 + 贷款比例 = 100%）']);
+    }
     if(hasPv&&!(F.num(s.pv_result?.generationKWh)>0)){
       rows.push(['光伏年发电量与节电收益','年等效利用小时（h/年）','缺少单位装机发电效率无法计算真实年发电量，且水平面辐照度(GHI)不能直接等同于利用小时','不阻断一级商业初筛与储能独立测算','在录入页「全国资源与案例参考」卡片一键确认同省PV案例P50小时，或填入可研/PVsyst小时数']);
     }
@@ -208,7 +285,7 @@
       rows.push(['净现值（NPV）与动态回收期','折现率（%）','NPV与动态回收期依赖资金时间价值基准折现率，系统不静默假设折现率','不阻断税前IRR（内部收益率）与静态回收期','在「财务、税费与融资参数」或结果页输入折现率（如 6% 或 8%）']);
     }
     if(hasPreTax&&!hasEqPreTax){
-      rows.push(['资本金 IRR（税前）','贷款比例、贷款年利率、贷款期限及还款方式','资本金现金流需精确扣除逐年还本付息，否则无法真实反映杠杆收益率','不阻断全投资税前 IRR、NPV 与静态回收期','在「财务、税费与融资参数」补齐贷款比例、利率与期限（全自有资金请填贷款比例 0%）']);
+      rows.push(['资本金 IRR（税前）','贷款比例、贷款年利率、贷款期限及还款方式（不静默默认还款方式）','资本金现金流需精确扣除逐年还本付息，且资本金比例与贷款比例须严格合计100%','不阻断全投资税前 IRR、NPV 与静态回收期','在「财务、税费与融资参数」核对资本金/贷款比例并明确还款方式（全自有资金请填贷款比例 0%）']);
     }
     if(hasPreTax&&!hasAfterTax){
       const specialNote=bundle.periodAudit?.replacementCostYuan>0||bundle.periodAudit?.terminalRecoveryYuan>0?'（当前含设备更新/期末回收现金流，需额外税务折旧与处置损益依据）':'';
@@ -226,7 +303,7 @@
     }
     const name={PV:'光伏',BESS:'储能固定方案',COMBINED:'光储独立方案合计'}[bundle.domain];
     const metrics=[['项目全投资（税前）',r.preTax],['项目全投资（税后）',r.afterTax],['资本金（税前）',r.equityPreTax],['资本金（税后）',r.equityAfterTax]];
-    const basisTag=bundle.scenario?'【情景假设】':bundle.containsConfirmedBenchmark?'【含用户确认案例库估算】':bundle.autoPreTaxMode?'【项目直接数据 · 税前独立复算】':'【项目直接数据 · 严格税务/融资复算】';
+    const basisTag=r.errors?.length&&!r.available?'【参数越界或冲突 · 已硬阻断】':bundle.scenario?'【情景假设】':bundle.containsConfirmedBenchmark?'【含用户确认案例库估算】':bundle.autoPreTaxMode?'【项目直接数据 · 税前独立复算】':'【项目直接数据 · 严格税务/融资复算】';
     const periodNotes=[];
     if(pa.pvYears) periodNotes.push(`光伏运营期 ${pa.pvYears} 年`);
     if(pa.bessYears) periodNotes.push(`储能运营期 ${pa.bessYears} 年`);
@@ -234,22 +311,42 @@
     if(pa.replacementCostYuan>0) periodNotes.push(`含第 ${pa.replacementYear} 年设备更新投资 ${fmt(pa.replacementCostYuan/10000,2)} 万元`);
     if(pa.terminalRecoveryYuan>0) periodNotes.push(`含第 ${pa.financeYears} 年期末现金回收 ${fmt(pa.terminalRecoveryYuan/10000,2)} 万元`);
     const periodStrip=periodNotes.length?`<div class="v5-period-strip"><strong>测算周期与特殊现金流核验：</strong>${escape(periodNotes.join(' ｜ '))}${pa.mismatch?`<span class="v5-period-warn">（注意：光伏与储能运营年限不同，储能期满后剩余年份仅计入光伏现金流，未静默假设储能免费续期；如需电池更换请在财务参数填写“设备更新年份与投资”。）</span>`:''}</div>`:'';
+    const paybackBasisNote='回收期口径：现金流时点按初始投资 t=0、运营现金流按各年末计；动态/静态回收期均采用年度线性插值口径与首次穿越（First Crossing）定义（若后续年份累计折现现金流再次转负，同步标注反转年份与期末NPV）。';
+    const errorBanner=r.errors?.length?`<div class="intake-error"><strong>阻断与冲突告警：</strong><ul>${r.errors.map(x=>`<li>${escape(x)}</li>`).join('')}</ul></div>`:'';
 
-    const html=`<section id="financeV3Result" class="v3-panel"><h2>${name}｜独立财务复算（IRR / NPV / 回收期）</h2><p class="v3-data-label">${basisTag}</p>${periodStrip}<p class="v3-warning">严格分离全投资与资本金、税前与税后口径；缺失折现率仅暂不输出NPV（净现值）与动态回收期，不阻断IRR（内部收益率）与静态回收期。</p>${table(['现金流口径','IRR（内部收益率）','NPV（净现值）','静态回收期','动态回收期'],metrics.map(([title,v])=>[title,pct(v?.irr),money(v?.npv),v?.staticPayback===null||!v?'期内未收回/待补参':fmt(v.staticPayback,2)+'年',v?.dynamicPayback===null||!v?'期内未收回/缺折现率':fmt(v.dynamicPayback,2)+'年']))}<p><b>待补充项：</b>${escape([...r.errors,...r.gaps].join('；')||'当前口径核心财务参数齐全')}</p>${r.rows.length?`<details><summary>展开逐年收入、运维、更新/回收、折旧、税费、还本付息与现金流明细（共${r.rows.length}年）</summary>${table(['年','不含税收入（元）','运维成本（元）','更新投资（元）','期末回收（元）','折旧（元）','实缴增值税（元）','所得税（元）','利息（元）','还本（元）','项目税前现金流（元）','项目税后现金流（元）'],r.rows.map((x,idx)=>[x.year,fmt(x.revenueExVATYuan),fmt(x.opexExVATYuan),fmt(bundle.input.annual[idx]?.replacementYuan||0),fmt(bundle.input.annual[idx]?.terminalYuan||0),fmt(x.depreciationYuan),fmt(x.vatPaidYuan),fmt(x.projectIncomeTaxYuan),fmt(x.interestYuan),fmt(x.principalYuan),fmt(x.projectPreTaxYuan),fmt(x.projectAfterTaxYuan)]))}</details>`:''}<p class="pro-only">${r.warnings.map(escape).join('<br>')}</p><p class="v3-source-foot">口径依据：${escape(bundle.input.source||'待补充')}。本结果用于新能源商务早期筛选，不替代正式可研及投资终审。</p></section>`;
+    const html=`<section id="financeV3Result" class="v3-panel"><h2>${name}｜独立财务复算（IRR / NPV / 回收期）</h2><p class="v3-data-label">${basisTag}</p>${errorBanner}${periodStrip}<p class="v3-warning">${escape(paybackBasisNote)} 缺失折现率时明确标示「缺折现率」，与「期内未收回」分列显示，不阻断IRR与静态回收期。</p>${table(['现金流口径','IRR（内部收益率）','NPV（净现值）','静态回收期','动态回收期'],metrics.map(([title,v])=>[title,pct(v?.irr),money(v?.npv),formatStaticPayback(v),formatDynamicPayback(v)]))}<p><b>待补充项：</b>${escape([...(r.errors||[]),...(r.gaps||[])].join('；')||'当前口径核心财务参数齐全')}</p>${r.rows.length?`<details><summary>展开逐年收入、运维、更新/回收、折旧、税费、还本付息与现金流明细（共${r.rows.length}年）</summary>${table(['年','不含税收入（元）','运维成本（元）','更新投资（元）','期末回收（元）','折旧（元）','实缴增值税（元）','所得税（元）','利息（元）','还本（元）','项目税前现金流（元）','项目税后现金流（元）'],r.rows.map((x,idx)=>[x.year,fmt(x.revenueExVATYuan),fmt(x.opexExVATYuan),fmt(bundle.input.annual[idx]?.replacementYuan||0),fmt(bundle.input.annual[idx]?.terminalYuan||0),fmt(x.depreciationYuan),fmt(x.vatPaidYuan),fmt(x.projectIncomeTaxYuan),fmt(x.interestYuan),fmt(x.principalYuan),fmt(x.projectPreTaxYuan),fmt(x.projectAfterTaxYuan)]))}</details>`:''}<p class="pro-only">${(r.warnings||[]).map(escape).join('<br>')}</p><p class="v3-source-foot">口径依据：${escape(bundle.input.source||'待补充')}。本结果用于新能源商务早期筛选，不替代正式可研及投资终审。</p></section>`;
     const insert=(root,id,content)=>{document.getElementById(id)?.remove();document.getElementById(root)?.insertAdjacentHTML('beforeend',content);};
     insert('resultsRoot','financeV3Result',html);
     insert('reportRoot','financeV3Report',html.replace('id="financeV3Result"','id="financeV3Report"'));
 
-    // Ch. 18 Structured Unavailability Explainer Panel
+    // Keep legacy .report-sheet KPIs & status badge synchronized with authoritative Finance V3 pre-tax metrics
+    const legacySheet=document.querySelector('#reportRoot .report-sheet');
+    if(legacySheet&&r.available&&r.preTax&&!r.errors?.length){
+      const stBox=legacySheet.querySelector('.report-status');
+      if(stBox){stBox.className='report-status pass';const strong=stBox.querySelector('strong');if(strong)strong.textContent='税前就绪';}
+      const kpis=legacySheet.querySelectorAll('.report-kpis > div');
+      if(kpis[4]){
+        kpis[4].querySelector('small').textContent='项目税前IRR（独立复算）';
+        kpis[4].querySelector('strong').textContent=pct(r.preTax.irr);
+        kpis[4].querySelector('span').textContent=`净现值 ${money(r.preTax.npv)}`;
+      }
+      if(kpis[5]){
+        kpis[5].querySelector('small').textContent='投资回收期（独立复算）';
+        kpis[5].querySelector('strong').textContent=formatStaticPayback(r.preTax);
+        kpis[5].querySelector('span').textContent=`动态 ${formatDynamicPayback(r.preTax)}`;
+      }
+    }
+
     const gapRows=buildGapExplainerRows(s,bundle);
     document.getElementById('v5GapExplainer')?.remove();
     if(gapRows.length){
-      const gapHtml=`<section id="v5GapExplainer" class="v3-panel v5-gap-explainer"><h3>暂不可计算指标说明与补齐指引（不静默补值）</h3><p class="v5-gap-lead">以下指标因缺少关键输入暂未输出；系统坚持“逐项透明告知、不阻断其他可用结论”原则：</p>${table(['暂不可计算指标','缺少/待确认参数','为什么该参数必要','是否阻断其他指标 / 能否先看情景','如何解决'],gapRows)}</section>`;
+      const gapHtml=`<section id="v5GapExplainer" class="v3-panel v5-gap-explainer"><h3>暂不可计算指标说明与补齐指引（不静默补值）</h3><p class="v5-gap-lead">以下指标因缺少关键输入或存在参数冲突暂未输出；系统坚持“逐项透明告知、不阻断其他可用结论”原则：</p>${table(['暂不可计算指标','缺少/待确认参数','为什么该参数必要','是否阻断其他指标 / 能否先看情景','如何解决'],gapRows)}</section>`;
       insert('resultsRoot','v5GapExplainer',gapHtml);
     }
 
-    insert('auditRoot','financeV3Audit',`<section id="financeV3Audit" class="v3-panel"><h3>独立财务复算审计</h3><p>${escape(r.errors.join('；')||'未发现增值税抵扣、贷款清偿或数值溢出异常')}。</p><p>当前待补证：${escape(r.gaps.join('；')||'无')}。</p></section>`);
-    document.getElementById('financeV3InputStatus').textContent=r.available?'独立财务复算已就绪；结果已同步至初筛结果与一页报告。':'当前待补充：'+[...r.errors,...r.gaps].join('；');
+    const revAlerts=metrics.filter(([,v])=>v?.dynamicPaybackDetail?.reversedAfterCrossing).map(([title,v])=>`${title}在首次穿越（${fmt(v.dynamicPayback,2)}年）后，于第${v.dynamicPaybackDetail.reversalYears.join('/')}年累计折现现金流再次转负，期末NPV=${money(v.npv)}`);
+    insert('auditRoot','financeV3Audit',`<section id="financeV3Audit" class="v3-panel"><h3>独立财务复算审计</h3><p>${escape((r.errors||[]).join('；')||'未发现增值税抵扣、贷款清偿、参数越界或数值溢出异常')}。</p><p><strong>回收期与折现口径审计：</strong>${escape(paybackBasisNote)}${revAlerts.length?` 特别提示：${escape(revAlerts.join('；'))}。`:''}</p><p>当前待补证：${escape((r.gaps||[]).join('；')||'无')}。</p></section>`);
+    document.getElementById('financeV3InputStatus').textContent=r.errors?.length?'存在阻断告警：'+r.errors.join('；'):r.available?'独立财务复算已就绪；结果已同步至初筛结果与一页报告。':'当前待补充：'+[...(r.errors||[]),...(r.gaps||[])].join('；');
     window.dispatchEvent(new CustomEvent('energybd:financeUpdated',{detail:bundle}));
   }
 

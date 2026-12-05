@@ -250,12 +250,24 @@
     if (v12) copy.audit = [...(pv.audit || []), ...v12.audits.map((item) => ({ ...item, id: `pv_v12_${item.id}`, label: "发电量V1.2计算依据" }))];
     const selfUse = number(input.pvSelfUseRatio), retail = number(input.retailTariff), exported = number(input.exportTariff);
     const opexPerW = number(input.pvOpexYuanPerWYear), degradation = number(input.pvDegradation), tax = number(input.incomeTaxRate), discount = number(input.discountRate), life = number(input.pvLifeYears);
-    if (String(input.gridExportMode || "") === "全额上网" && inRange(exported, 0, 10)) {
+    if ((String(input.gridExportMode || "") === "全额上网" || selfUse === 0) && inRange(exported, 0, 10)) {
       copy.selfUseKWh = 0;
       copy.exportKWh = copy.generationKWh;
       copy.year1GrossValue = copy.generationKWh * exported;
       copy.partialEconomicsReady = true;
-      copy.partialEconomicsBasis = "全额上网：年发电量 × 上网电价；未扣年度运营维护成本、税费和融资成本";
+      copy.partialEconomicsBasis = selfUse === 0 && String(input.gridExportMode || "") !== "全额上网"
+        ? "自用比例0%（全额余电上网）：年发电量 × 上网电价；未扣税费和融资成本"
+        : "全额上网：年发电量 × 上网电价；未扣年度运营维护成本、税费和融资成本";
+      if (inRange(opexPerW, 0, 5)) {
+        copy.year1OpexYuan = copy.capacityMWp * 1e6 * opexPerW;
+        copy.year1PreTaxOperatingCash = copy.year1GrossValue - copy.year1OpexYuan;
+      }
+    } else if (selfUse === 1 && inRange(retail, 0, 10)) {
+      copy.selfUseKWh = copy.generationKWh;
+      copy.exportKWh = 0;
+      copy.year1GrossValue = copy.generationKWh * retail;
+      copy.partialEconomicsReady = true;
+      copy.partialEconomicsBasis = "100%自发自用：年发电量 × 购电价；未扣税费和融资成本";
       if (inRange(opexPerW, 0, 5)) {
         copy.year1OpexYuan = copy.capacityMWp * 1e6 * opexPerW;
         copy.year1PreTaxOperatingCash = copy.year1GrossValue - copy.year1OpexYuan;
