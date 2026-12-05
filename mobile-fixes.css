@@ -1,0 +1,11 @@
+.analysis-panel,
+.sensitivity,
+.table-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}

@@ -1,0 +1,425 @@
+{
+  "mapping_id": "FIELD_MAPPING_V0.5.2",
+  "version": "0.5.2",
+  "inherited_rules": [
+    {
+      "rule_id": "UNIT_POWER_KW_TO_MW",
+      "source_fields": [
+        "power_kW"
+      ],
+      "target_field": "power_MW",
+      "formula": "kW / 1000",
+      "status": "SAFE",
+      "preconditions": "Source explicitly states kW as power."
+    },
+    {
+      "rule_id": "UNIT_ENERGY_KWH_TO_MWH",
+      "source_fields": [
+        "energy_kWh"
+      ],
+      "target_field": "energy_nominal_MWh",
+      "formula": "kWh / 1000",
+      "status": "SAFE",
+      "preconditions": "Source explicitly states kWh as energy."
+    },
+    {
+      "rule_id": "UNIT_WAN_YUAN_TO_YUAN",
+      "source_fields": [
+        "investment_value_wan_yuan"
+      ],
+      "target_field": "capex_total_yuan",
+      "formula": "value * 10000",
+      "status": "SAFE",
+      "preconditions": "Currency and 万元 unit explicit."
+    },
+    {
+      "rule_id": "PV_CAPEX_INTENSITY",
+      "source_fields": [
+        "capex_total_yuan",
+        "capacity_dc_MWp"
+      ],
+      "target_field": "capex_yuan_per_Wdc",
+      "formula": "capex_total_yuan / (capacity_dc_MWp * 1e6)",
+      "status": "CONDITIONAL",
+      "preconditions": "Investment scope is PV-only or separable; capacity is DC; same project boundary."
+    },
+    {
+      "rule_id": "BESS_CAPEX_INTENSITY",
+      "source_fields": [
+        "capex_total_yuan",
+        "energy_nominal_MWh"
+      ],
+      "target_field": "capex_yuan_Wh",
+      "formula": "capex_total_yuan / (energy_nominal_MWh * 1e6)",
+      "status": "CONDITIONAL",
+      "preconditions": "CAPEX scope and nominal energy share one boundary; no inseparable non-BESS assets."
+    },
+    {
+      "rule_id": "PV_DENSITY",
+      "source_fields": [
+        "roof_area_usable_m2",
+        "capacity_dc_MWp"
+      ],
+      "target_field": "m2_per_kWp",
+      "formula": "area_m2 / (MWp * 1000)",
+      "status": "CONDITIONAL",
+      "preconditions": "Area is usable/paved area and capacity is DC."
+    },
+    {
+      "rule_id": "PV_EQUIVALENT_HOURS",
+      "source_fields": [
+        "annual_generation_first_year_kWh",
+        "capacity_dc_MWp"
+      ],
+      "target_field": "equivalent_hours",
+      "formula": "kWh / (MWp * 1000)",
+      "status": "CONDITIONAL",
+      "preconditions": "Generation is annual and capacity basis is DC; both refer to same phase."
+    },
+    {
+      "rule_id": "PV_DC_AC_RATIO",
+      "source_fields": [
+        "capacity_dc_MWp",
+        "capacity_ac_MW"
+      ],
+      "target_field": "dc_ac_ratio",
+      "formula": "DC_MWp / AC_MW",
+      "status": "CONDITIONAL",
+      "preconditions": "Same project phase and rating conditions."
+    },
+    {
+      "rule_id": "PV_GROSS_TO_USABLE_AREA",
+      "source_fields": [
+        "roof_area_gross_m2"
+      ],
+      "target_field": "roof_area_usable_m2",
+      "formula": null,
+      "status": "DEFINITION_UNCERTAIN",
+      "preconditions": "No universal conversion. Requires layout/obstacle/structural evidence."
+    },
+    {
+      "rule_id": "PV_LIFETIME_TO_YEAR1_GENERATION",
+      "source_fields": [
+        "lifetime_generation_kWh"
+      ],
+      "target_field": "annual_generation_first_year_kWh",
+      "formula": null,
+      "status": "DEFINITION_UNCERTAIN",
+      "preconditions": "Cannot infer year 1 without degradation, curtailment and availability assumptions."
+    },
+    {
+      "rule_id": "PV_SELF_USE_MINIMUM",
+      "source_fields": [
+        "self_use_ratio_min"
+      ],
+      "target_field": "self_use_ratio",
+      "formula": null,
+      "status": "DEFINITION_UNCERTAIN",
+      "preconditions": "A minimum/range is not a point estimate; retain constraint object."
+    },
+    {
+      "rule_id": "BESS_DURATION",
+      "source_fields": [
+        "energy_nominal_MWh",
+        "power_MW"
+      ],
+      "target_field": "duration_hours",
+      "formula": "MWh / MW",
+      "status": "CONDITIONAL",
+      "preconditions": "Power and energy use compatible AC/DC and charge/discharge boundaries."
+    },
+    {
+      "rule_id": "SOC_WINDOW_TO_DOD",
+      "source_fields": [
+        "soc_min",
+        "soc_max"
+      ],
+      "target_field": "dod",
+      "formula": "soc_max - soc_min",
+      "status": "CONDITIONAL",
+      "preconditions": "Same SOC definition and capacity basis; no hidden reserve."
+    },
+    {
+      "rule_id": "SEPARATE_EFFICIENCIES_TO_RTE",
+      "source_fields": [
+        "charge_efficiency",
+        "discharge_efficiency"
+      ],
+      "target_field": "round_trip_efficiency",
+      "formula": "charge_efficiency * discharge_efficiency",
+      "status": "CONDITIONAL",
+      "preconditions": "Both are decimal fractions measured at compatible boundaries; auxiliary losses handled consistently. Preserve both raw values."
+    },
+    {
+      "rule_id": "RTE_TO_SEPARATE_EFFICIENCIES",
+      "source_fields": [
+        "round_trip_efficiency"
+      ],
+      "target_field": "charge_efficiency, discharge_efficiency",
+      "formula": null,
+      "status": "DEFINITION_UNCERTAIN",
+      "preconditions": "Cannot uniquely split RTE. sqrt(RTE) is only an explicit modeling assumption, never a data conversion."
+    },
+    {
+      "rule_id": "CYCLE_DAY_TO_YEAR",
+      "source_fields": [
+        "cycles_per_day",
+        "operating_days"
+      ],
+      "target_field": "equivalent_cycles_per_year",
+      "formula": "cycles_per_day * operating_days",
+      "status": "CONDITIONAL",
+      "preconditions": "Cycles are full equivalent cycles and every operating day follows the same strategy."
+    },
+    {
+      "rule_id": "ANNUAL_THROUGHPUT_TO_EFC",
+      "source_fields": [
+        "annual_discharge_energy_MWh",
+        "energy_usable_MWh"
+      ],
+      "target_field": "equivalent_cycles_per_year",
+      "formula": "annual_discharge_energy_MWh / energy_usable_MWh",
+      "status": "CONDITIONAL",
+      "preconditions": "Discharge meter boundary and usable energy definition are known; partial cycles included consistently."
+    },
+    {
+      "rule_id": "ANNUAL_CHARGE_TO_EFC",
+      "source_fields": [
+        "annual_charge_energy_MWh",
+        "energy_nominal_MWh"
+      ],
+      "target_field": "equivalent_cycles_per_year",
+      "formula": null,
+      "status": "DEFINITION_UNCERTAIN",
+      "preconditions": "Charging energy alone mixes efficiency and SOC window; do not convert without boundary and usable energy."
+    },
+    {
+      "rule_id": "CYCLE_TOTAL_TO_TWO_BUCKET_DAYS",
+      "source_fields": [
+        "equivalent_cycles_per_year"
+      ],
+      "target_field": "cycle1Days, cycle2Days",
+      "formula": null,
+      "status": "DEFINITION_UNCERTAIN",
+      "preconditions": "Annual total does not identify tariff path or one/two-cycle day allocation."
+    },
+    {
+      "rule_id": "OPEX_PER_WH",
+      "source_fields": [
+        "opex_yuan_Wh_year",
+        "energy_nominal_MWh"
+      ],
+      "target_field": "opex_fixed_yuan_year",
+      "formula": "opex_yuan_Wh_year * energy_nominal_MWh * 1e6",
+      "status": "CONDITIONAL",
+      "preconditions": "Rate applies to nominal Wh and same system boundary."
+    },
+    {
+      "rule_id": "OPEX_CAPEX_RATIO",
+      "source_fields": [
+        "opex_capex_ratio",
+        "capex_total_yuan"
+      ],
+      "target_field": "opex_fixed_yuan_year",
+      "formula": "ratio * capex_total_yuan",
+      "status": "CONDITIONAL",
+      "preconditions": "Rate and CAPEX scope are aligned; escalation/replacement excluded or separately stated."
+    },
+    {
+      "rule_id": "OPEX_FIXED_TO_RATIO",
+      "source_fields": [
+        "opex_fixed_yuan_year",
+        "capex_total_yuan"
+      ],
+      "target_field": "opex_capex_ratio",
+      "formula": "fixed_opex / capex_total_yuan",
+      "status": "CONDITIONAL",
+      "preconditions": "Same price year and scope. Preserve original OPEX basis."
+    },
+    {
+      "rule_id": "STAGED_DEGRADATION_TO_CURVE",
+      "source_fields": [
+        "degradation_first_year",
+        "degradation_later_year"
+      ],
+      "target_field": "degradation_curve",
+      "formula": "year1=1-first; yearN=year1*(1-later)^(N-1)",
+      "status": "CONDITIONAL",
+      "preconditions": "Rates are capacity fade, not warranty floors; timing convention explicit."
+    },
+    {
+      "rule_id": "SINGLE_DEGRADATION_TO_STAGED",
+      "source_fields": [
+        "degradation_rate"
+      ],
+      "target_field": "degradation_first_year, degradation_later_year",
+      "formula": null,
+      "status": "DEFINITION_UNCERTAIN",
+      "preconditions": "A single rate cannot recover a staged curve."
+    },
+    {
+      "rule_id": "TARIFF_POINT_TO_CALENDAR",
+      "source_fields": [
+        "sharp, peak, flat, valley tariff"
+      ],
+      "target_field": "tariff_calendar",
+      "formula": null,
+      "status": "DEFINITION_UNCERTAIN",
+      "preconditions": "Point prices do not define hours, seasons, weekends or holidays."
+    },
+    {
+      "rule_id": "DEBT_TO_EQUITY_SHARE",
+      "source_fields": [
+        "debt_share"
+      ],
+      "target_field": "equity_share",
+      "formula": "1 - debt_share",
+      "status": "SAFE",
+      "preconditions": "No grants, preferred capital or other funding layers."
+    },
+    {
+      "rule_id": "REPAYMENT_METHOD",
+      "source_fields": [
+        "loan_tenor",
+        "interest_rate",
+        "repayment_method"
+      ],
+      "target_field": "debt_cashflow_schedule",
+      "formula": "method-specific",
+      "status": "CONDITIONAL",
+      "preconditions": "Do not map equal-payment to equal-principal. Current V1 only implements simplified equal principal."
+    },
+    {
+      "rule_id": "IRR_PROJECT_EQUITY",
+      "source_fields": [
+        "project_irr",
+        "equity_irr"
+      ],
+      "target_field": null,
+      "formula": null,
+      "status": "NO_CONVERSION",
+      "preconditions": "Project and equity IRR are different cash-flow bases and must remain separate."
+    },
+    {
+      "rule_id": "DEFINITION_UNKNOWN",
+      "source_fields": [
+        "ambiguous source value"
+      ],
+      "target_field": null,
+      "formula": null,
+      "status": "DEFINITION_UNCERTAIN",
+      "preconditions": "Retain raw value, raw unit, source quote/location and conflict note; do not normalize."
+    }
+  ],
+  "smart_intake_units": {
+    "万度|万kWh": "×10,000 → kWh",
+    "MWh→kWh": "×1,000",
+    "kW→MW": "÷1,000",
+    "kWh→MWh": "÷1,000",
+    "万元→元": "×10,000",
+    "亿元→元": "×100,000,000",
+    "V→kV": "÷1,000",
+    "百分数→ratio": "÷100"
+  },
+  "smart_intake_real_case_mappings": [
+    {
+      "source_expression": "储能额定功率",
+      "target_field": "bess_power_MW",
+      "form_field": "bessPowerMW",
+      "status": "DIRECT_OR_CONVERTED"
+    },
+    {
+      "source_expression": "储能额定容量",
+      "target_field": "bess_energy_nominal_MWh",
+      "form_field": "bessEnergyMWh",
+      "status": "DIRECT_OR_CONVERTED"
+    },
+    {
+      "source_expression": "年等效满充满放|年等效循环次数|EFC",
+      "target_field": "bess_efc_per_year",
+      "form_field": "bessEfcPerYear",
+      "status": "DIRECT"
+    },
+    {
+      "source_expression": "后续年度衰减|后续年衰减",
+      "target_field": "bess_degradation_later_year",
+      "form_field": "bessLaterYearDegradation",
+      "status": "CONVERTED_PERCENT_TO_RATIO"
+    },
+    {
+      "source_expression": "综合运维成本|运维费用|OPEX（元/Wh）",
+      "target_field": "bess_opex_original_basis",
+      "form_field": null,
+      "status": "DIRECT_RAW_BASIS_ONLY",
+      "preconditions": "Preserve raw yuan/Wh basis. Do not annualize or feed V1 cash flow unless the source explicitly states a per-year basis."
+    },
+    {
+      "source_expression": "运营期",
+      "target_field": "bess_operating_years",
+      "form_field": "bessLifeYears",
+      "status": "DIRECT"
+    },
+    {
+      "source_expression": "资本金比例",
+      "target_field": "equity_share",
+      "form_field": null,
+      "status": "CONVERTED_PERCENT_TO_RATIO",
+      "preconditions": "Stored for evidence and audit; does not change the frozen V1 calculation."
+    },
+    {
+      "source_expression": "贷款比例",
+      "target_field": "debt_share",
+      "form_field": "debtShare",
+      "status": "CONVERTED_PERCENT_TO_RATIO"
+    },
+    {
+      "source_expression": "贷款利率",
+      "target_field": "debt_interest_rate",
+      "form_field": "debtInterestRate",
+      "status": "CONVERTED_PERCENT_TO_RATIO"
+    },
+    {
+      "source_expression": "贷款期限",
+      "target_field": "debt_tenor_years",
+      "form_field": "debtTenorYears",
+      "status": "DIRECT"
+    },
+    {
+      "source_expression": "还款方式",
+      "target_field": "repayment_method",
+      "form_field": null,
+      "status": "DIRECT_STORAGE_AUDIT_ONLY",
+      "preconditions": "Stored for evidence and audit; does not change the frozen V1 calculation."
+    },
+    {
+      "source_expression": "投资280万元（未明确归属）",
+      "target_field": "capex_total_unspecified",
+      "form_field": null,
+      "status": "AMBIGUOUS",
+      "required_confirmation": "PV/BESS/合并项目"
+    }
+  ],
+  "ambiguity_rules": [
+    {
+      "input": "效率92%",
+      "status": "AMBIGUOUS",
+      "required_confirmation": "充电效率/放电效率/往返效率"
+    },
+    {
+      "input": "投资280万元",
+      "status": "AMBIGUOUS",
+      "required_confirmation": "PV/BESS/合并项目"
+    },
+    {
+      "input": "屋顶面积35000㎡",
+      "status": "AMBIGUOUS_FOR_V1",
+      "required_confirmation": "是否为扣除障碍后的可利用面积"
+    }
+  ],
+  "prohibited_conversions": [
+    "Do not reverse a round-trip efficiency into separate charge/discharge efficiencies.",
+    "Do not map generic investment to PV or BESS without user confirmation.",
+    "Do not map gross/building/roof area into usable roof area without definition evidence.",
+    "Do not normalize values with unclear measurement boundary."
+  ]
+}

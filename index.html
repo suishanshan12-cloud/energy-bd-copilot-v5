@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f2942">
+  <meta name="description" content="新能源与零碳业务开发智能测算助手：光伏、储能、光储联合经济性测算、全国资源与案例自动调用、敏感性分析及一页商业决策报告">
+  <title>Energy BD Copilot V5.0｜新能源与零碳业务开发智能测算助手</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="components.css">
+  <link rel="stylesheet" href="mobile-fixes.css">
+  <link rel="stylesheet" href="v051.css">
+  <link rel="stylesheet" href="v052.css">
+  <link rel="stylesheet" href="catl-interview.css?v=3">
+  <link rel="stylesheet" href="assumption-engine.css?v=7">
+  <link rel="stylesheet" href="v3-finalization.css?v=1">
+  <link rel="stylesheet" href="v5-ui.css?v=5.2">
+</head>
+<body data-ui-mode="normal">
+  <header class="appbar">
+    <div class="brand"><span class="brand-mark">E</span><div><strong>Energy BD Copilot V5.0</strong><small>新能源与零碳业务开发智能测算助手 · 冻结核心保留</small></div></div>
+    <div class="header-actions"><button id="saveBtn" class="ghost">保存</button><button id="exportBtn" class="ghost">导出</button><label class="ghost file-button">导入<input id="importInput" type="file" accept="application/json" hidden></label><button id="caseLibraryBtn" class="ghost">案例库</button><button id="sampleBtn" class="primary">湖北宜昌演示案例</button><button id="installBtn" class="primary" hidden>安装到手机</button></div>
+  </header>
+  <main>
+    <section class="workspace-head">
+      <div><p class="eyebrow">新能源与零碳业务开发工作台</p><h1>粘贴客户资料，1分钟完成光储商业测算。</h1><p>自动识别中英文项目资料、联动全国6,288点太阳能资源底库与313个真实案例，严格区分情景估算与财务复算。</p></div>
+      <div class="model-chip"><span></span> 光伏V1.2 / 储能V1.1固定方案 / 独立财务复算</div>
+    </section>
+
+    <nav class="tabs" aria-label="工作区">
+      <button class="tab active" data-view="input">项目录入</button>
+      <button class="tab" data-view="results">测算结果</button>
+      <button class="tab" data-view="audit">计算审计</button>
+      <button class="tab" data-view="benchmark">案例库</button>
+      <button class="tab" data-view="report">一页商业报告</button>
+      <button class="tab" data-view="validation">真实案例验证</button>
+    </nav>
+
+    <section id="input" class="view active">
+      <div class="layout-two">
+        <form id="projectForm" class="panel form-panel" autocomplete="off" novalidate>
+          <div class="section-title"><div><span>01</span><h2>项目资料录入与参数确认</h2></div><output id="completenessBadge" class="badge review">完整度 0%</output></div>
+          <div class="intake-entry" aria-label="项目录入方式"><button type="button" id="pasteIntakeBtn" class="primary">粘贴客户资料（智能识别）</button><button type="button" id="manualIntakeBtn" class="ghost">手动录入</button><button type="button" id="inlineLibraryBtn" class="ghost">从案例库加载</button></div>
+          <section id="smartIntakePanel" class="smart-intake-panel">
+            <div class="smart-intake-head"><div><p class="eyebrow">智能资料识别 · 支持中英文自然语言、微信记录、表格文本</p><h3>直接粘贴客户项目介绍或参数表</h3><p>自动提取参数并完成单位换算；存在歧义的数据集中确认，绝不静默猜测或覆盖。</p></div><button type="button" id="closeIntakeBtn" class="ghost">收起</button></div>
+            <textarea id="intakeText" rows="6" placeholder="直接粘贴客户微信、可研摘要或英文参数，例如：广东中山某制造厂，年用电680万kWh，可利用屋顶面积15000㎡，拟建2MWp光伏，购电价0.86元/kWh，自用85%，投资2.85元/W……"></textarea>
+            <div class="smart-intake-actions"><button type="button" id="parseIntakeBtn" class="primary">智能解析资料</button><label class="ghost file-button" for="intakeFileInput">导入表格/文本(.csv/.tsv/.txt)</label><input id="intakeFileInput" type="file" accept=".txt,.csv,.tsv,.md,text/plain,text/csv" hidden><button type="button" id="clearIntakeBtn" class="ghost">清空文本</button></div>
+            <small class="v5-intake-file-hint">支持客户端本地导入 .csv / .tsv / .txt / .md 表格与项目文档（不上传外部服务器）；Excel/PDF 内容请直接复制粘贴至上方文本框。</small>
+            <div id="intakeResult" aria-live="polite"></div>
+          </section>
+          <div class="quick-start"><button type="button" id="newProjectBtn" class="ghost">新建空白项目</button><button type="button" id="inlineDemoBtn" class="ghost pro-only">加载湖北宜昌演示案例</button><button type="button" id="hubeiV11Btn" class="ghost pro-only">加载湖北1MW/2MWh回测案例</button></div>
+          <section class="assumption-mode-panel" aria-label="缺失参数运行模式">
+            <div><p class="eyebrow">缺失参数处理策略</p><h3>选择测算模式</h3></div>
+            <label><input type="radio" name="assumptionMode" value="STRICT" checked><span>严格测算<small>只使用真实或已确认输入</small></span></label>
+            <label><input type="radio" name="assumptionMode" value="SMART"><span>智能估算<small>显示案例库建议；确认后才进入计算</small></span></label>
+            <label><input type="radio" name="assumptionMode" value="SCENARIO"><span>三情景分析<small>保守 / 基准 / 乐观（明确标注情景假设）</small></span></label>
+          </section>
+          <div id="assumptionEnginePanel" aria-live="polite"></div>
+          <div id="dataCompletenessPanel" class="completeness-panel" aria-live="polite"></div>
+          <details id="annualSeriesPanel" hidden><summary id="annualSeriesSummary">年度参数｜已识别0年</summary><div class="detail-body"><div class="form-grid"><label>年度利用小时口径<select name="annualHoursBasis"><option value="">待复核，不计算</option><option value="NET">净利用小时（不再次扣衰减/效率）</option><option value="GROSS_WITH_DEGRADATION">衰减前利用小时（仅扣一次衰减系数）</option></select></label><label>综合厂用电率<input name="annualAuxRate" type="number" min="0" max="99.99" step="any" placeholder="%，没有来源则保持缺失"></label></div><div id="annualSeriesBody"></div></div></details>
+          <div class="form-grid">
+            <label class="wide">项目名称<input name="projectName" placeholder="例如：广东中山某制造厂光储项目"></label>
+            <label>项目所在省份<select name="region"><option value="">请选择省份</option><option>北京</option><option>天津</option><option>河北</option><option>山西</option><option>内蒙古</option><option>辽宁</option><option>吉林</option><option>黑龙江</option><option>上海</option><option>江苏</option><option>浙江</option><option>安徽</option><option>福建</option><option>江西</option><option>山东</option><option>河南</option><option>湖北</option><option>湖南</option><option>广东</option><option>广西</option><option>海南</option><option>重庆</option><option>四川</option><option>贵州</option><option>云南</option><option>西藏</option><option>陕西</option><option>甘肃</option><option>青海</option><option>宁夏</option><option>新疆</option><option value="其他">其他地区</option></select></label>
+            <label>所属行业<input name="industry" placeholder="制造、化工、物流、园区…"></label>
+            <label>企业年用电量（kWh）<input name="annualLoadKWh" type="number" min="0" step="any" placeholder="kWh"></label>
+            <label>15分钟负荷曲线<select name="loadCurveAvailable"><option value="">待获取</option><option value="No">确认暂无</option><option value="Yes">已有</option></select></label>
+          </div>
+
+          <details open><summary>光伏参数（PV）</summary><div class="form-grid detail-body">
+            <label>可利用屋顶面积（㎡）<input name="roofAreaM2" type="number" min="0" step="any" placeholder="㎡，扣除障碍物后的净面积"></label>
+            <label>光伏装机容量（MWp）<input name="pvCapacityOverrideMWp" type="number" min="0" step="any" placeholder="MWp，已知容量可直接填写"></label>
+            <label>年等效利用小时（h/年）<input name="pvEquivalentHours" type="number" min="0" max="3000" step="any" placeholder="小时/年，或采用上方同省参考"><small id="pvEquivalentHoursSource" class="field-source-tag">【数据缺失】可填写实测值或采用同省案例参考</small></label>
+            <label>光伏单位投资（元/W，CAPEX）<input name="pvCapexYuanPerW" type="number" min="0" step="any" placeholder="元/W，如 2.85"></label>
+            <label>自发自用比例（%）<input name="pvSelfUseRatio" type="number" min="0" max="100" step="any" placeholder="%，如 85"></label>
+            <label>企业购电电价（元/kWh）<input name="retailTariff" type="number" min="0" step="any" placeholder="元/kWh"></label>
+            <label>余电上网电价（元/kWh）<input name="exportTariff" type="number" min="0" step="any" placeholder="元/kWh"></label>
+            <label>光伏年运维（元/W·年，OPEX）<input name="pvOpexYuanPerWYear" type="number" min="0" step="any" placeholder="元/W·年，如 0.05"></label>
+            <label>光伏年衰减率（%）<input name="pvDegradation" type="number" min="0" max="30" step="any" placeholder="%，如 0.5"></label>
+            <label>光伏运营年限（年）<input name="pvLifeYears" type="number" min="1" max="40" step="any" placeholder="年，如 25"></label>
+          </div></details>
+
+          <details><summary>储能参数（BESS · 电池储能系统）</summary><div class="form-grid detail-body">
+            <label>储能额定功率（MW）<input name="bessPowerMW" type="number" min="0" step="any" placeholder="MW"></label>
+            <label>储能额定容量（MWh）<input name="bessEnergyMWh" type="number" min="0" step="any" placeholder="MWh"></label>
+            <label>储能单位投资（元/Wh，CAPEX）<input name="bessCapexYuanPerWh" type="number" min="0" step="any" placeholder="元/Wh，如 1.25"></label>
+            <label>谷段电价（元/kWh）<input name="valleyTariff" type="number" min="0" step="any" placeholder="元/kWh"></label>
+            <label>平段电价（元/kWh）<input name="flatTariff" type="number" min="0" step="any" placeholder="元/kWh"></label>
+            <label>峰段电价（元/kWh）<input name="peakTariff" type="number" min="0" step="any" placeholder="元/kWh"></label>
+            <label>尖峰电价（元/kWh）<input name="sharpTariff" type="number" min="0" step="any" placeholder="元/kWh"></label>
+            <label>第一循环天数（谷充峰放，天/年）<input name="cycle1Days" type="number" min="0" max="366" step="any" placeholder="天/年，如 300"></label>
+            <label>第二循环天数（平充尖放，天/年）<input name="cycle2Days" type="number" min="0" max="366" step="any" placeholder="天/年，如 300"></label>
+            <label>放电深度（%，DOD）<input name="bessDod" type="number" min="0" max="100" step="any" placeholder="%，如 90"></label>
+            <label>往返效率（%，RTE）<input name="bessRoundTripEfficiency" type="number" min="1" max="100" step="any" placeholder="%，如 86"></label>
+            <label>储能年衰减率（%）<input name="bessDegradation" type="number" min="0" max="30" step="any" placeholder="%，如 2"></label>
+            <label>储能年运维率（占初始投资%）<input name="bessOpexRatio" type="number" min="0" max="100" step="any" placeholder="%，如 1.5"></label>
+            <label>其他年收益（元/年，可选）<input name="bessOtherRevenueYuan" type="number" step="any" placeholder="元/年，缺省为0"></label>
+            <label>储能运营年限（年）<input name="bessLifeYears" type="number" min="1" max="40" step="any" placeholder="年，如 10"></label>
+          </div></details>
+
+          <details><summary>财务、税费与融资参数</summary><div class="form-grid detail-body">
+            <label>折现率（%）<input name="discountRate" type="number" min="0" max="100" step="any" placeholder="%，如 6"></label>
+            <label>企业所得税率（%）<input name="incomeTaxRate" type="number" min="0" max="100" step="any" placeholder="%，如 25"></label>
+            <label>贷款比例（%）<input name="debtShare" type="number" min="0" max="100" step="any" placeholder="%，全自有资金填0"></label>
+            <label>贷款年利率（%）<input name="debtInterestRate" type="number" min="0" max="100" step="any" placeholder="%，如 4.2"></label>
+            <label>贷款期限（年）<input name="debtTenorYears" type="number" min="0" max="40" step="any" placeholder="年，如 8"></label>
+            <label>设备更新年份（可选）<input name="replacementYear" type="number" min="1" max="40" step="1" placeholder="第N年，如 10"></label>
+            <label>设备更新投资（万元，可选）<input name="replacementCostWanYuan" type="number" min="0" step="any" placeholder="万元，如电池/逆变器更换"></label>
+            <label>期末现金回收（万元，可选）<input name="terminalRecoveryWanYuan" type="number" min="0" step="any" placeholder="万元，如运营期末残值回收"></label>
+            <label>其他年度运营费用（万元/年，可选）<input name="otherAnnualOpexWanYuan" type="number" min="0" step="any" placeholder="万元/年，如园区管理/保险等"></label>
+          </div></details>
+          <details id="financeV3Panel"><summary>独立财务复算｜税务与融资（有证据才计算）</summary><div class="detail-body">
+            <p>不改变冻结历史模型。下方按明确的税费与融资配置生成独立现金流，输入不足只阻断相关指标；不自动套用任何税率。初始投资按期初一次投入，运营现金流按年末计。</p>
+            <div class="form-grid">
+              <label>计算对象<select name="financeV3Domain"><option value="PV">光伏</option><option value="BESS">储能固定方案</option><option value="COMBINED">光储合计（独立能源边界）</option></select></label>
+              <label>金额/税务口径<select name="financeV3Basis"><option value="">待确认</option><option value="NO_VAT_CONFIRMED">已确认不涉及增值税（税前复算）</option><option value="EX_VAT">收入成本不含增值税、初始投资含实际税款</option></select></label>
+              <label class="wide">参数来源与时点确认<input name="financeV3Source" placeholder="项目资料页码/合同/用户明确情景说明"></label>
+              <label>财务初始投资（可选）<input name="financeV3TotalInvestment" type="number" min="0" step="any" placeholder="元；不填写则仅采用明确的模块投资"></label>
+              <label>固定资产原值（不含可抵扣税）<input name="financeV3Asset" type="number" min="0" step="any" placeholder="元"></label>
+              <label>折旧年限<input name="financeV3DepYears" type="number" min="1" max="40" step="1" placeholder="年"></label>
+              <label>残值率<input name="financeV3Salvage" type="number" min="0" max="100" step="any" placeholder="%，不会自动变为现金回收"></label>
+              <label>销售增值税率<input name="financeV3VATOut" type="number" min="0" max="100" step="any" placeholder="%"></label>
+              <label>运维进项税率<input name="financeV3VATIn" type="number" min="0" max="100" step="any" placeholder="%，有证据可填0"></label>
+              <label>初始可抵扣进项税<input name="financeV3Credit" type="number" min="0" step="any" placeholder="元"></label>
+              <label>城建税率<input name="financeV3Urban" type="number" min="0" max="100" step="any" placeholder="实缴增值税的%"></label>
+              <label>教育费附加<input name="financeV3Education" type="number" min="0" max="100" step="any" placeholder="%"></label>
+              <label>地方教育附加<input name="financeV3LocalEducation" type="number" min="0" max="100" step="any" placeholder="%"></label>
+              <label>同年增值税退税比例<input name="financeV3Refund" type="number" min="0" max="100" step="any" placeholder="%，无退税须明确填0"></label>
+              <label>退税收入的所得税口径<select name="financeV3RefundIncome"><option value="">待确认（无退税时无需此项）</option><option value="TAXABLE">计入应纳税所得额</option><option value="EXEMPT_CONFIRMED">已取得免税依据</option></select></label>
+              <label class="wide">逐年所得税率/优惠期<textarea name="financeV3CIT" rows="2" placeholder="逐年百分数，逗号分隔，数量须等于运营年限"></textarea></label>
+              <label class="wide v3-check"><input name="financeV3TaxConfirmed" type="checkbox">确认上述税率有来源；本次不采用亏损结转，退税按同年比例；复杂时序另行取证</label>
+              <label>资本金比例<input name="financeV3Equity" type="number" min="0" max="100" step="any" placeholder="%"></label>
+              <label>长期贷款本金<input name="financeV3Loan" type="number" min="0" step="any" placeholder="元；全资本金须明确填0"></label>
+              <label>长期贷款利率<input name="financeV3Rate" type="number" min="0" max="100" step="any" placeholder="%"></label>
+              <label>长期贷款期限<input name="financeV3Tenor" type="number" min="0" max="40" step="1" placeholder="年"></label>
+              <label>还款方式<select name="financeV3Method"><option value="">待确认</option><option value="EQUAL_PRINCIPAL">等额本金</option><option value="ANNUITY">等额本息</option><option value="CUSTOM">自定义逐年还本</option></select></label>
+              <label class="wide">自定义逐年还本<textarea name="financeV3Custom" rows="2" placeholder="元，逗号分隔；逐年完整且合计等于本金"></textarea></label>
+              <label>流动资金贷款本金<input name="financeV3WorkingLoan" type="number" min="0" step="any" placeholder="元；无此项须填0"></label>
+              <label>流动资金贷款利率<input name="financeV3WorkingRate" type="number" min="0" max="100" step="any" placeholder="%"></label>
+              <label>流动资金贷款期限<input name="financeV3WorkingTenor" type="number" min="0" max="40" step="1" placeholder="年"></label>
+              <label>流动资金还款方式<select name="financeV3WorkingMethod"><option value="">待确认</option><option value="EQUAL_PRINCIPAL">等额本金</option><option value="ANNUITY">等额本息</option><option value="CUSTOM">自定义</option></select></label>
+              <label class="wide">流动资金逐年还本<textarea name="financeV3WorkingCustom" rows="2" placeholder="元，逗号分隔"></textarea></label>
+              <label>建设期利息<input name="financeV3ConstructionInterest" type="number" min="0" step="any" placeholder="元；无此项须明确填0"></label>
+              <label class="wide v3-check"><input name="financeV3CapitalConfirmed" type="checkbox">确认建设期利息已包含在当前初始投资中（不重复计入），贷款仅用于该投资；现金流按运营期末计</label>
+              <label class="wide v3-check"><input name="financeV3NoTerminal" type="checkbox">确认无更换投资及期末现金回收（非零请填写逐年表）</label>
+              <label class="wide">逐年财务表（可选，覆盖模块生成值）<textarea name="financeV3Annual" rows="4" placeholder="每行：运营年序号,不含税收入元,不含税成本元,更换投资元,期末现金回收元。须完整覆盖全部年份；此处是复算输入，不是独立预测"></textarea></label>
+              <label class="wide v3-check"><input name="financeV3UseSourceAnnual" type="checkbox">采用已解析年度资料中的收入/运维（年度数须完整等于运营期）；属于公开输入复算，不是独立预测</label>
+              <label>年度运维费用范围<select name="financeV3OpexScope"><option value="">待确认</option><option value="TOTAL">年度运维已含修理、保险等全部成本</option><option value="COMPONENTS">年度运维不含已披露修理/保险（分别相加）</option></select></label>
+              <label class="wide v3-check"><input name="financeV3Independent" type="checkbox">光储合计时确认：储能来自电网独立充电，未与光伏自用/上网重复计价；不代表联合最优调度</label>
+            </div>
+            <button type="button" id="financeV3Run" class="primary">运行独立财务复算</button><div id="financeV3InputStatus" aria-live="polite"></div>
+          </div></details>
+          <details><summary>V0.5.2扩展字段｜仅保存、映射与审计</summary><div class="detail-body">
+            <p class="storage-only-note">这些字段保持V0.5.2原始保存与映射逻辑；其中经V1.1验证的储能字段可进入固定方案复算。光伏模型V1、储能模型V1及历史失败基线仍原样保留。</p>
+            <div class="form-grid">
+              <label>项目类型<input name="projectType" placeholder="工商业屋顶、用户侧储能…" data-storage-only></label>
+              <label>城市/区县<input name="city" placeholder="来源披露城市或区县" data-storage-only></label>
+              <label>屋顶类型<input name="roofType" placeholder="彩钢瓦、混凝土、建筑光伏一体化…" data-storage-only></label>
+              <label>建筑总面积<input name="roofAreaGrossM2" type="number" min="0" step="1" placeholder="㎡" data-storage-only></label>
+              <label>来源披露屋顶面积<input name="roofAreaDisclosedM2" type="number" min="0" step="1" placeholder="㎡，口径待核" data-storage-only></label>
+              <label>光伏交流侧容量<input name="pvCapacityAcMW" type="number" min="0" step="0.001" placeholder="交流侧 MW" data-storage-only></label>
+              <label>直流/交流容配比<input name="pvDcAcRatio" type="number" min="0" step="0.001" placeholder="直流容量÷交流容量" data-storage-only></label>
+              <label>并网模式<select name="pvGridExportMode" data-storage-only><option value="">数据缺失·待获取</option><option>全额上网</option><option>自发自用余电上网</option><option>余电不上网</option></select></label>
+              <label>光伏静态投资（万元）<input name="pvStaticInvestmentWanYuan" type="number" min="0" step="0.01" placeholder="万元；模型初始投资口径" data-storage-only></label>
+              <label>光伏动态总投资（万元）<input name="pvDynamicTotalInvestmentWanYuan" type="number" min="0" step="0.01" placeholder="万元；仅保存与审计" data-storage-only></label>
+              <label>真实年发电量<input name="pvActualGenerationKWh" type="number" min="0" step="1" placeholder="kWh" data-storage-only></label>
+              <label>设计年发电量<input name="pvDesignGenerationKWh" type="number" min="0" step="1" placeholder="kWh" data-storage-only></label>
+              <label>发电量年份<input name="pvGenerationYear" type="number" min="1900" max="2100" step="1" placeholder="年份" data-storage-only></label>
+              <label>接入电压<input name="bessConnectionVoltageKV" type="number" min="0" step="0.001" placeholder="kV" data-storage-only></label>
+              <label>接入位置<input name="bessConnectionPosition" placeholder="用户变压器低压侧…" data-storage-only></label>
+              <label>系统/柜数量<input name="bessSystemCount" type="number" min="0" step="1" placeholder="套/柜" data-storage-only></label>
+              <label>单套规格<input name="bessUnitSpec" placeholder="125kW/261kWh" data-storage-only></label>
+              <label>充放电倍率<input name="bessCRate" type="number" min="0" step="0.01" placeholder="倍率 C" data-storage-only></label>
+              <label>年充电量<input name="bessAnnualChargeMWh" type="number" min="0" step="0.001" placeholder="MWh/年" data-storage-only></label>
+              <label>年放电量<input name="bessAnnualDischargeMWh" type="number" min="0" step="0.001" placeholder="MWh/年" data-storage-only></label>
+              <label>计量边界<input name="bessMeteringBoundary" placeholder="电网侧/电池侧/用户侧…" data-storage-only></label>
+              <label>年等效全循环<input name="bessEfcPerYear" type="number" min="0" step="1" placeholder="等效全循环次数/年" data-storage-only></label>
+              <label>每日循环次数<input name="bessCyclesPerDayRaw" type="number" min="0" step="0.1" placeholder="次/日" data-storage-only></label>
+              <label>循环策略<select name="bessCycleStrategy" data-storage-only><option value="">数据缺失·待获取</option><option>一充一放</option><option>两充两放</option><option>其他</option></select></label>
+              <label>年度运行天数<input name="bessOperatingDaysRaw" type="number" min="0" max="366" step="1" placeholder="天/年" data-storage-only></label>
+              <label>充电价段路径<input name="bessChargeTariffPath" placeholder="谷→平…" data-storage-only></label>
+              <label>放电价段路径<input name="bessDischargeTariffPath" placeholder="峰→尖…" data-storage-only></label>
+              <label>充电效率<input name="bessChargeEfficiency" type="number" min="0" max="100" step="0.01" placeholder="%" data-storage-only></label>
+              <label>放电效率<input name="bessDischargeEfficiency" type="number" min="0" max="100" step="0.01" placeholder="%" data-storage-only></label>
+              <label>首年衰减<input name="bessFirstYearDegradation" type="number" min="0" max="100" step="0.1" placeholder="%" data-storage-only></label>
+              <label>后续年衰减<input name="bessLaterYearDegradation" type="number" min="0" max="100" step="0.1" placeholder="%/年" data-storage-only></label>
+              <label class="wide">逐年健康状态曲线<input name="bessSohCurve" placeholder="例如：100,97,95,93…；仅存储" data-storage-only></label>
+              <label>初始投资原始金额<input name="capexOriginalValue" type="number" min="0" step="0.01" data-storage-only></label>
+              <label>初始投资原始单位<select name="capexOriginalUnit" data-storage-only><option value="">数据缺失·待获取</option><option>元</option><option>万元</option><option>亿元</option></select></label>
+              <label>初始投资归属<select name="capexDomain" data-storage-only><option value="">数据缺失·待获取</option><option value="PV">光伏</option><option value="BESS">储能</option><option value="PV+BESS">光伏+储能</option></select></label>
+              <label>投资范围<input name="capexScope" placeholder="设备/总承包/土建/并网…" data-storage-only></label>
+              <label>固定运维费用<input name="bessOpexFixedYuanYear" type="number" min="0" step="1" placeholder="元/年" data-storage-only></label>
+              <label>单位运维费用<input name="bessOpexYuanWhYear" type="number" min="0" step="0.0001" placeholder="元/Wh·年" data-storage-only></label>
+              <label>运维费用原始口径<input name="bessOpexOriginalBasis" placeholder="固定额/元Wh年/初始投资比例" data-storage-only></label>
+              <label>资本金比例<input name="equityShare" type="number" min="0" max="100" step="0.1" placeholder="%，仅保存证据" data-storage-only></label>
+              <label>还款方式<select name="repaymentMethod" data-storage-only><option value="">数据缺失·待获取</option><option>等额本金</option><option>等额本息</option><option>到期还本付息</option><option>先息后本</option></select></label>
+            </div>
+          </details>
+          <div class="form-actions"><button type="button" id="clearBtn" class="ghost danger">清空</button><button type="submit" class="primary large">运行光储初筛 <span>→</span></button></div>
+        </form>
+
+        <aside class="panel live-summary" aria-live="polite">
+          <div class="section-title"><div><span>实时</span><h2>快速判断</h2></div><output id="overallStatus" class="badge blocked">待输入</output></div>
+          <div id="liveCards" class="metric-stack"></div>
+          <div class="confidence-note"><strong>模型边界</strong><p>无15分钟负荷曲线时，储能只做额定参数与现金流初筛，不给出“最优容量”。</p></div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="results" class="view"><div id="resultsRoot"></div></section>
+    <section id="audit" class="view"><div id="auditRoot"></div></section>
+    <section id="benchmark" class="view"><div id="benchmarkRoot" class="panel"><div class="empty-state"><strong>案例库正在载入</strong><p>省份 → 城市 → 案例 → 来源与完整度 → 加载到项目</p></div></div></section>
+    <section id="report" class="view"><div id="reportRoot"></div></section>
+    <section id="validation" class="view"><div id="validationRoot" class="panel"></div></section>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script id="catlE2ESnapshot" type="application/json">{}</script>
+  <script src="model.js"></script>
+  <script src="pv-generation-v12.js?v=1"></script>
+  <script src="annual-series-v1.js?v=1"></script>
+  <script src="benchmarks.js"></script>
+  <script src="case-library-v1.js"></script>
+  <script src="confidence-engine.js"></script>
+  <script src="canonical-schema-v052.js"></script>
+  <script src="case-canonical-v052.js"></script>
+  <script src="case-compatibility-v052.js"></script>
+  <script src="national-resource-v5.js?v=5"></script>
+  <script src="smart-intake.js?v=5.0-final"></script>
+  <script src="bess-model-v11.js"></script>
+  <script src="regional-benchmark-v2.js?v=3"></script>
+  <script src="assumption-engine-v1.js?v=5.0-final"></script>
+  <script src="app.js?v=5.0-final"></script>
+  <script src="finance-v3.js?v=1"></script>
+  <script src="real-case-validation-v3.js?v=1"></script>
+  <script src="v3-finalization.js?v=5.0-final"></script>
+  <script src="v5-product-ux.js?v=5.0-final"></script>
+  <script src="v5-workspace-features.js?v=5.0-final"></script>
+  <script src="v5-optimization-v5.js?v=5.0-final"></script>
+</body>
+</html>
